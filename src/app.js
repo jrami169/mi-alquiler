@@ -1,9 +1,29 @@
 (function () {
   const STORAGE_KEY = 'mi_alquiler_db_v1';
   const { getLocalDateStr, getInitialDatabase, computeDerivedMaps } = window.MiAlquilerExcel;
+  const { normalizeDb, recordDeletion, createSyncManager } = window.MiAlquilerSync;
 
   let serverSyncAvailable = false;
+  let idSeq = 0;
   let db = null;
+
+  const syncManager = createSyncManager({
+    storage: window.localStorage,
+    fetchImpl: window.fetch.bind(window),
+    getInitialDatabase,
+    getLocalDb: () => db,
+    applySyncedDb: (nextDb) => {
+      db = normalizeDb(nextDb, getInitialDatabase);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      } catch (_) {}
+      if (document.getElementById('app-view')) {
+        renderAll();
+      }
+    },
+    onActivatedToast: (msg, type) => showToast(msg, type)
+  });
+
   db = loadDatabase();
 
   const uiState = {
@@ -56,23 +76,27 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.inventario) && Array.isArray(parsed.clientes)) {
-          return parsed;
+          return normalizeDb(parsed, getInitialDatabase);
         }
       }
     } catch (e) {
       console.warn('Error leyendo localStorage:', e);
     }
-    const fresh = getInitialDatabase();
-    saveDatabase(fresh);
+    const fresh = normalizeDb(getInitialDatabase(), getInitialDatabase);
+    saveDatabase(fresh, true);
     return fresh;
   }
 
-  function saveDatabase(nextDb = db) {
-    db = nextDb;
+  function saveDatabase(nextDb = db, skipRemoteSync = false) {
+    db = normalizeDb(nextDb, getInitialDatabase);
+    db.updated_at = new Date().toISOString();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
     } catch (e) {
       showToast('No se pudo guardar en este navegador: ' + e.message, 'error');
+    }
+    if (!skipRemoteSync) {
+      syncManager.schedulePush();
     }
     if (serverSyncAvailable) {
       syncToLocalServer();
@@ -91,7 +115,7 @@
           if (dbRes.ok) {
             const serverDb = await dbRes.json();
             if (serverDb && Array.isArray(serverDb.inventario)) {
-              db = serverDb;
+              db = normalizeDb(serverDb, getInitialDatabase);
               localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
               renderAll();
             }
@@ -164,16 +188,12 @@
     return `${days[now.getDay()]}, ${now.getDate()} de ${months[now.getMonth()]} de ${now.getFullYear()}`;
   }
 
-  function nextId(prefix, list, key) {
-    let maxNum = 0;
-    for (const item of list) {
-      const m = String(item[key] || '').match(/(\d+)$/);
-      if (m) {
-        const n = parseInt(m[1], 10);
-        if (n > maxNum) maxNum = n;
-      }
-    }
-    return `${prefix}-${String(maxNum + 1).padStart(3, '0')}`;
+  function nextId(prefix) {
+    idSeq = (idSeq + 1) % 100;
+    const ts = Date.now().toString(36).slice(-4).toUpperCase();
+    const seq = String(idSeq).padStart(2, '0');
+    const rnd = Math.floor(10 + Math.random() * 89);
+    return `${prefix}-${ts}${seq}${rnd}`;
   }
 
   function formatAddressPrefix(prefix, val, altPrefixes = []) {
@@ -1097,6 +1117,7 @@
         existing.numero_apartamento = tipo === 'Unidad' ? apto : '';
         existing.numero_casa = tipo === 'Casa' ? casa : '';
         existing.notas = notas;
+        existing.updated_at = new Date().toISOString();
         saveDatabase(db);
         showToast('Cliente actualizado correctamente.');
         closeModal();
@@ -1113,7 +1134,8 @@
           numero_casa: tipo === 'Casa' ? casa : '',
           notas,
           fecha_registro: getLocalDateStr(),
-          activo: 'Sí'
+          activo: 'Sí',
+          updated_at: new Date().toISOString()
         };
         db.clientes.push(newCli);
         saveDatabase(db);
@@ -1212,6 +1234,7 @@
     document.getElementById('del-cli-cancel').addEventListener('click', closeModal);
     document.getElementById('del-cli-confirm').addEventListener('click', () => {
       db.clientes = db.clientes.filter(c => c.id_cliente !== clientId);
+      recordDeletion(db, 'clientes', clientId);
       saveDatabase(db);
       showToast('Cliente eliminado.');
       closeModal();
@@ -1582,7 +1605,8 @@
             numero_casa: inlineClientTipo === 'Casa' ? casa : '',
             notas: '',
             fecha_registro: getLocalDateStr(),
-            activo: 'Sí'
+            activo: 'Sí',
+            updated_at: new Date().toISOString()
           };
           db.clientes.push(newCli);
           saveDatabase(db);
@@ -1736,6 +1760,8 @@
       const subtotal = selectedLines.reduce((s, l) => s + l.cantidad * l.valor_unitario_aplicado, 0);
       const total = subtotal + transpFinal;
 
+      const nowIso = new Date().toISOString();
+
       if (existingLoan) {
         existingLoan.id_cliente = selectedClientId;
         existingLoan.fecha_prestamo = fechaPrestamo;
@@ -1749,7 +1775,11 @@
         existingLoan.tuvo_transporte = tuvoTransporte;
         existingLoan.costo_transporte = transpFinal;
         existingLoan.observaciones = obs;
+        existingLoan.updated_at = nowIso;
 
+        db.detalle_prestamos
+          .filter(d => d.id_prestamo === existingLoan.id_prestamo)
+          .forEach(d => recordDeletion(db, 'detalle_prestamos', d.id_detalle));
         db.detalle_prestamos = db.detalle_prestamos.filter(d => d.id_prestamo !== existingLoan.id_prestamo);
         for (const l of selectedLines) {
           db.detalle_prestamos.push({
@@ -1757,7 +1787,8 @@
             id_prestamo: existingLoan.id_prestamo,
             id_articulo: l.id_articulo,
             cantidad: l.cantidad,
-            valor_unitario_aplicado: l.valor_unitario_aplicado
+            valor_unitario_aplicado: l.valor_unitario_aplicado,
+            updated_at: nowIso
           });
         }
 
@@ -1782,7 +1813,8 @@
               monto: paidAmt,
               tipo_pago: stPago === 'Pagado' ? 'Pago completo' : 'Abono',
               metodo_pago: payMethod,
-              nota: 'Cobro registrado al editar préstamo'
+              nota: 'Cobro registrado al editar préstamo',
+              updated_at: nowIso
             });
           }
         } else {
@@ -1821,7 +1853,8 @@
           costo_transporte: transpFinal,
           estado_pago: stPago,
           monto_pagado: paidAmt,
-          observaciones: obs
+          observaciones: obs,
+          updated_at: nowIso
         };
         db.prestamos.push(newLoan);
 
@@ -1831,7 +1864,8 @@
             id_prestamo: newLoanId,
             id_articulo: l.id_articulo,
             cantidad: l.cantidad,
-            valor_unitario_aplicado: l.valor_unitario_aplicado
+            valor_unitario_aplicado: l.valor_unitario_aplicado,
+            updated_at: nowIso
           });
         }
 
@@ -1844,7 +1878,8 @@
             monto: paidAmt,
             tipo_pago: stPago === 'Pagado' ? 'Pago completo' : 'Abono',
             metodo_pago: payMethod,
-            nota: stPago === 'Pagado' ? 'Pago inicial completo' : 'Abono inicial'
+            nota: stPago === 'Pagado' ? 'Pago inicial completo' : 'Abono inicial',
+            updated_at: nowIso
           });
         }
 
@@ -1976,6 +2011,7 @@
         const newTotalPaid = info.pagado + monto;
         const isComplete = newTotalPaid >= info.total;
 
+        const nowIso = new Date().toISOString();
         db.pagos_abonos.push({
           id_pago: nextId('PAG', db.pagos_abonos, 'id_pago'),
           id_prestamo: loan.id_prestamo,
@@ -1984,11 +2020,13 @@
           monto,
           tipo_pago: isComplete ? 'Pago completo' : 'Abono',
           metodo_pago: metodo,
-          nota: nota || (isComplete ? 'Saldo cancelado' : 'Abono')
+          nota: nota || (isComplete ? 'Saldo cancelado' : 'Abono'),
+          updated_at: nowIso
         });
 
         loan.monto_pagado = newTotalPaid;
         loan.estado_pago = isComplete ? 'Pagado' : 'Abonado';
+        loan.updated_at = nowIso;
         saveDatabase(db);
         showToast(isComplete ? '¡Préstamo pagado completo!' : `Abono de ${formatCOP(monto)} guardado.`);
         closeModal();
@@ -2000,11 +2038,13 @@
       btn.addEventListener('click', () => {
         const pid = btn.dataset.delPago;
         db.pagos_abonos = db.pagos_abonos.filter(pa => pa.id_pago !== pid);
+        recordDeletion(db, 'pagos_abonos', pid);
         const remainingPaid = db.pagos_abonos
           .filter(pa => pa.id_prestamo === loan.id_prestamo)
           .reduce((s, pa) => s + (Number(pa.monto) || 0), 0);
         loan.monto_pagado = remainingPaid;
         loan.estado_pago = remainingPaid >= info.total && info.total > 0 ? 'Pagado' : (remainingPaid > 0 ? 'Abonado' : 'Pendiente');
+        loan.updated_at = new Date().toISOString();
         saveDatabase(db);
         showToast('Cobro eliminado.');
         openPaymentModal(loanId);
@@ -2048,6 +2088,7 @@
     document.getElementById('ret-confirm').addEventListener('click', () => {
       loan.devuelto = 'Sí';
       loan.fecha_devolucion_real = document.getElementById('ret-real-date').value || getLocalDateStr();
+      loan.updated_at = new Date().toISOString();
       saveDatabase(db);
       showToast('¡Devolución registrada! Los artículos volvieron a estar disponibles.');
       closeModal();
@@ -2069,6 +2110,9 @@
     `);
     document.getElementById('del-loan-cancel').addEventListener('click', closeModal);
     document.getElementById('del-loan-confirm').addEventListener('click', () => {
+      recordDeletion(db, 'prestamos', loanId);
+      db.detalle_prestamos.filter(d => d.id_prestamo === loanId).forEach(d => recordDeletion(db, 'detalle_prestamos', d.id_detalle));
+      db.pagos_abonos.filter(pa => pa.id_prestamo === loanId).forEach(pa => recordDeletion(db, 'pagos_abonos', pa.id_pago));
       db.prestamos = db.prestamos.filter(p => p.id_prestamo !== loanId);
       db.detalle_prestamos = db.detalle_prestamos.filter(d => d.id_prestamo !== loanId);
       db.pagos_abonos = db.pagos_abonos.filter(pa => pa.id_prestamo !== loanId);
@@ -2191,6 +2235,8 @@
         return showToast(`No puedes poner ${cant} porque actualmente hay ${loanedNow} prestadas.`, 'warn');
       }
 
+      const nowIso = new Date().toISOString();
+
       if (existing) {
         const oldCant = Number(existing.cantidad_total) || 0;
         const oldPrecio = Number(existing.valor_unitario) || 0;
@@ -2200,6 +2246,7 @@
         existing.valor_unitario = precio;
         existing.notas = notas;
         existing.ultima_actualizacion = today;
+        existing.updated_at = nowIso;
 
         if (oldCant !== cant || oldPrecio !== precio) {
           let tipoMov = 'Ajuste de inventario';
@@ -2216,7 +2263,8 @@
             cantidad_nueva: cant,
             precio_anterior: oldPrecio,
             precio_nuevo: precio,
-            motivo: motivo || 'Actualización desde Inventario'
+            motivo: motivo || 'Actualización desde Inventario',
+            updated_at: nowIso
           });
         }
         saveDatabase(db);
@@ -2231,7 +2279,8 @@
           valor_unitario: precio,
           activo: 'Sí',
           ultima_actualizacion: today,
-          notas
+          notas,
+          updated_at: nowIso
         });
         db.movimientos_inventario.push({
           id_movimiento: nextId('MOV', db.movimientos_inventario, 'id_movimiento'),
@@ -2242,7 +2291,8 @@
           cantidad_nueva: cant,
           precio_anterior: 0,
           precio_nuevo: precio,
-          motivo: motivo || 'Nuevo artículo agregado'
+          motivo: motivo || 'Nuevo artículo agregado',
+          updated_at: nowIso
         });
         saveDatabase(db);
         showToast(`"${nombre}" agregado al inventario.`);
@@ -2325,7 +2375,7 @@
   }
 
   // ---------- Bootstrap ----------
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
     document.querySelectorAll('.nav-tab').forEach(btn => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
@@ -2342,5 +2392,24 @@
 
     renderAll();
     checkLocalServer();
+
+    const rawHash = window.location.hash || '';
+    if (rawHash.startsWith('#activar=')) {
+      try {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      } catch (_) {}
+      await syncManager.activateFromHash(rawHash);
+    } else {
+      syncManager.pullOrReconcileOnStart();
+    }
+
+    window.addEventListener('online', () => {
+      syncManager.pullOrReconcileOnStart();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        syncManager.pullOrReconcileOnStart();
+      }
+    });
   });
 })();

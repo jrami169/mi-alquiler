@@ -13,6 +13,7 @@ async function main() {
   // 1. Read assets for self-contained index.html (pure end-user app, zero backend UI)
   const css = fs.readFileSync(path.join(buildDir, 'styles.css'), 'utf8');
   const schemaJs = fs.readFileSync(path.join(buildDir, 'schema_and_excel.js'), 'utf8');
+  const syncJs = fs.readFileSync(path.join(buildDir, 'sync.js'), 'utf8');
   const appJs = fs.readFileSync(path.join(buildDir, 'app.js'), 'utf8');
 
   const safeScript = (code) => code.replace(/<\/script>/gi, '<\\/script>');
@@ -107,6 +108,9 @@ ${css}
 
   <script>
 ${safeScript(schemaJs)}
+  </script>
+  <script>
+${safeScript(syncJs)}
   </script>
   <script>
 ${safeScript(appJs)}
