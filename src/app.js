@@ -17,12 +17,74 @@
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
       } catch (_) {}
-      if (document.getElementById('app-view')) {
+      const shell = document.getElementById('app-shell');
+      if (shell && !shell.classList.contains('hidden') && document.getElementById('app-view')) {
         renderAll();
       }
     },
-    onActivatedToast: (msg, type) => showToast(msg, type)
+    onActivatedToast: (msg, type) => showToast(msg, type),
+    onAuthRequired: () => {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch (_) {}
+      db = normalizeDb(getInitialDatabase(), getInitialDatabase);
+      showAuthGate('Tu sesión venció o fue desactivada. Ingresa nuevamente.');
+    },
+    onBackendUserSync: (user) => {
+      updateTopbarUser(user);
+    }
   });
+
+  function updateTopbarUser(user) {
+    const wrap = document.getElementById('topbar-user-actions');
+    const nameEl = document.getElementById('logout-user-name');
+    if (!wrap || !nameEl) return;
+    if (user && user.nombre) {
+      nameEl.textContent = user.nombre;
+      wrap.classList.remove('hidden');
+    } else {
+      nameEl.textContent = '';
+      wrap.classList.add('hidden');
+    }
+  }
+
+  function showAuthGate(errorMsg = '') {
+    closeModal();
+    const shell = document.getElementById('app-shell');
+    const gate = document.getElementById('auth-gate');
+    const errEl = document.getElementById('auth-error');
+    const cedulaInput = document.getElementById('auth-cedula');
+    const submitBtn = document.getElementById('auth-submit');
+
+    updateTopbarUser(null);
+    if (shell) shell.classList.add('hidden');
+    if (gate) gate.classList.remove('hidden');
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Ingresar';
+    }
+    if (errEl) {
+      if (errorMsg) {
+        errEl.textContent = errorMsg;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
+      }
+    }
+    if (cedulaInput) {
+      setTimeout(() => cedulaInput.focus(), 40);
+    }
+  }
+
+  function unlockAppShell(user = null) {
+    const gate = document.getElementById('auth-gate');
+    const shell = document.getElementById('app-shell');
+    if (gate) gate.classList.add('hidden');
+    if (shell) shell.classList.remove('hidden');
+    updateTopbarUser(user);
+    renderAll();
+  }
 
   db = loadDatabase();
 
@@ -82,9 +144,7 @@
     } catch (e) {
       console.warn('Error leyendo localStorage:', e);
     }
-    const fresh = normalizeDb(getInitialDatabase(), getInitialDatabase);
-    saveDatabase(fresh, true);
-    return fresh;
+    return normalizeDb(getInitialDatabase(), getInitialDatabase);
   }
 
   function saveDatabase(nextDb = db, skipRemoteSync = false) {
@@ -2374,6 +2434,34 @@
     });
   }
 
+  function openLogoutConfirmModal() {
+    openModal('Cerrar sesión', `
+      <p style="margin:0;color:var(--ink-secondary);">
+        ¿Quieres salir de <strong>Mi Alquiler</strong> en este dispositivo? Para volver a entrar deberás ingresar tu número de cédula y tu PIN.
+      </p>
+    `, `
+      <button type="button" class="btn btn-outline" id="logout-cancel">Cancelar</button>
+      <button type="button" class="btn btn-lg btn-danger" id="logout-confirm">Sí, cerrar sesión</button>
+    `);
+    document.getElementById('logout-cancel').addEventListener('click', closeModal);
+    document.getElementById('logout-confirm').addEventListener('click', async () => {
+      const btn = document.getElementById('logout-confirm');
+      btn.disabled = true;
+      btn.textContent = 'Saliendo...';
+      await syncManager.logoutBackend();
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch (_) {}
+      db = normalizeDb(getInitialDatabase(), getInitialDatabase);
+      const cedEl = document.getElementById('auth-cedula');
+      const pinEl = document.getElementById('auth-pin');
+      if (cedEl) cedEl.value = '';
+      if (pinEl) pinEl.value = '';
+      showAuthGate();
+      showToast('Sesión cerrada.');
+    });
+  }
+
   // ---------- Bootstrap ----------
   document.addEventListener('DOMContentLoaded', async () => {
     document.querySelectorAll('.nav-tab').forEach(btn => {
@@ -2390,17 +2478,112 @@
       }
     });
 
-    renderAll();
-    checkLocalServer();
+    const logoutBtn = document.getElementById('btn-logout');
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', openLogoutConfirmModal);
+    }
+
+    const pinInput = document.getElementById('auth-pin');
+    const pinToggle = document.getElementById('auth-pin-toggle');
+    if (pinToggle && pinInput) {
+      pinToggle.addEventListener('click', () => {
+        pinInput.type = pinInput.type === 'password' ? 'text' : 'password';
+        pinInput.focus();
+      });
+    }
+
+    const authForm = document.getElementById('auth-form');
+    if (authForm) {
+      authForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const cedEl = document.getElementById('auth-cedula');
+        const pinEl = document.getElementById('auth-pin');
+        const errEl = document.getElementById('auth-error');
+        const btn = document.getElementById('auth-submit');
+
+        const cedula = (cedEl ? cedEl.value : '').replace(/\D/g, '');
+        const pin = (pinEl ? pinEl.value : '').replace(/\D/g, '');
+
+        const setErr = (msg) => {
+          if (!errEl) return;
+          if (msg) {
+            errEl.textContent = msg;
+            errEl.classList.remove('hidden');
+          } else {
+            errEl.textContent = '';
+            errEl.classList.add('hidden');
+          }
+        };
+
+        if (!cedula || cedula.length < 4) {
+          setErr('Por favor escribe tu número de cédula.');
+          if (cedEl) cedEl.focus();
+          return;
+        }
+        if (!/^\d{4}$/.test(pin)) {
+          setErr('Por favor escribe tu PIN numérico de 4 dígitos.');
+          if (pinEl) pinEl.focus();
+          return;
+        }
+
+        setErr('');
+        btn.disabled = true;
+        btn.textContent = 'Verificando...';
+
+        try {
+          const result = await syncManager.loginWithCedulaPin(cedula, pin);
+          if (!result.ok) {
+            setErr(result.error || 'Cédula o PIN incorrectos.');
+            btn.disabled = false;
+            btn.textContent = 'Ingresar';
+            if (pinEl) pinEl.select();
+            return;
+          }
+          if (pinEl) pinEl.value = '';
+          unlockAppShell(result.user);
+          showToast(`¡Bienvenido(a), ${result.user.nombre}!`);
+        } catch (_) {
+          setErr('No se pudo conectar. Verifica tu internet e intenta de nuevo.');
+          btn.disabled = false;
+          btn.textContent = 'Ingresar';
+        }
+      });
+    }
 
     const rawHash = window.location.hash || '';
     if (rawHash.startsWith('#activar=')) {
       try {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
       } catch (_) {}
+      unlockAppShell(null);
       await syncManager.activateFromHash(rawHash);
-    } else {
+    } else if (window.location.protocol === 'file:' || syncManager.loadConfig()) {
+      unlockAppShell(null);
+      checkLocalServer();
       syncManager.pullOrReconcileOnStart();
+    } else {
+      const cachedUser = syncManager.loadCachedAuthUser();
+      if (cachedUser) {
+        unlockAppShell(cachedUser);
+        syncManager.pullOrReconcileOnStart();
+      } else {
+        const status = await syncManager.detectBackendAuth();
+        if (status.available && status.authenticated) {
+          await syncManager.pullOrReconcileOnStart();
+          unlockAppShell(status.user);
+        } else if (status.available && !status.authenticated) {
+          try {
+            localStorage.removeItem(STORAGE_KEY);
+          } catch (_) {}
+          db = normalizeDb(getInitialDatabase(), getInitialDatabase);
+          showAuthGate(status.setupMissing ? 'Falta configurar GITHUB_TOKEN en Vercel.' : '');
+        } else if (status.networkError && (syncManager.isBackendBound() || window.location.hostname.endsWith('.vercel.app'))) {
+          showAuthGate('Sin conexión a internet. Conéctate para ingresar con tu cédula y PIN.');
+        } else {
+          unlockAppShell(null);
+          checkLocalServer();
+        }
+      }
     }
 
     window.addEventListener('online', () => {

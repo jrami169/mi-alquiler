@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mi Alquiler — Gestión de Sillas, Mesas y Manteles</title>
   <meta name="description" content="Aplicativo sencillo y elegante para administrar clientes, inventario, préstamos, cobros y transporte de alquiler de sillas, mesas, manteles y dispensadores.">
+  <meta name="robots" content="noindex, nofollow">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230071E3'/%3E%3Cpath d='M20 14v22h24V14M16 36h32M18 36v14M46 36v14M20 24h24' fill='none' stroke='%23ffffff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1298,16 +1299,171 @@ a:focus-visible {
   .toast-container {
     top: 72px;
   }
+
+  .auth-card {
+    padding: 26px 20px;
+  }
+
+  .logout-user-name {
+    display: none;
+  }
+}
+
+.hidden {
+  display: none !important;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.logout-pill {
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: none;
+  background: var(--bg-well);
+  color: var(--ink-secondary);
+  font-size: 14.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.logout-pill:hover {
+  background: var(--bg-well-hover);
+  color: var(--ink-primary);
+}
+
+/* Apple Login Gate */
+.auth-gate {
+  min-height: 100dvh;
+  padding: 24px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-page);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 430px;
+  background: var(--bg-surface);
+  border-radius: 26px;
+  padding: 34px 30px 28px;
+  box-shadow: var(--shadow-sheet);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  animation: sheetIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.auth-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.auth-badge {
+  width: 60px;
+  height: 60px;
+  border-radius: 17px;
+  background: linear-gradient(180deg, #1E88FF 0%, #0066CC 100%);
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 20px rgba(0, 113, 227, 0.28);
+}
+
+.auth-title {
+  margin: 4px 0 0 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--ink-primary);
+}
+
+.auth-subtitle {
+  margin: 0;
+  font-size: 16.5px;
+  color: var(--ink-secondary);
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pin-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pin-wrap .input {
+  padding-right: 54px;
+  letter-spacing: 0.22em;
+  font-weight: 700;
+}
+
+.pin-wrap .input::placeholder {
+  letter-spacing: normal;
+  font-weight: 400;
+}
+
+.pin-toggle-btn {
+  position: absolute;
+  right: 6px;
+  width: 40px;
+  height: 38px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: var(--ink-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pin-toggle-btn:hover {
+  background: var(--bg-well);
+  color: var(--ink-primary);
+}
+
+.auth-error {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--apple-red-soft);
+  color: var(--apple-red);
+  font-size: 15.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.auth-note {
+  margin: 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--ink-tertiary);
 }
 
   </style>
 </head>
 <body>
-  <header class="app-topbar">
-    <div class="topbar-inner">
-      <div class="brand-box">
-        <div class="brand-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <section id="auth-gate" class="auth-gate hidden" aria-label="Ingreso seguro">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="auth-badge" aria-hidden="true">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M7 4v9h10V4"/>
             <path d="M5 13h14"/>
             <path d="M6 13v7"/>
@@ -1315,14 +1471,56 @@ a:focus-visible {
             <path d="M7 8.5h10"/>
           </svg>
         </div>
-        <div>
-          <div class="brand-title">Mi Alquiler</div>
-          <p class="brand-subtitle">Sillas, mesas y manteles</p>
-        </div>
+        <h1 class="auth-title">Mi Alquiler</h1>
+        <p class="auth-subtitle">Ingresa con tu cédula y PIN</p>
       </div>
 
-      <nav class="segmented-nav desktop-nav" aria-label="Menú principal">
-        
+      <form id="auth-form" class="auth-form" novalidate>
+        <div class="field-group">
+          <label class="field-label" for="auth-cedula">Número de cédula</label>
+          <input type="text" id="auth-cedula" class="input" inputmode="numeric" autocomplete="username" placeholder="Ej: 1020304050" required>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="auth-pin">PIN de 4 dígitos</label>
+          <div class="pin-wrap">
+            <input type="password" id="auth-pin" class="input" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="••••" required>
+            <button type="button" class="pin-toggle-btn" id="auth-pin-toggle" aria-label="Mostrar u ocultar PIN">
+              <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="auth-error" class="auth-error hidden" role="alert"></div>
+
+        <button type="submit" class="btn btn-lg btn-primary" id="auth-submit" style="width:100%;">Ingresar</button>
+      </form>
+
+      <p class="auth-note">Acceso exclusivo para personas autorizadas. Tu sesión quedará recordada en este dispositivo.</p>
+    </div>
+  </section>
+
+  <div id="app-shell" class="hidden">
+    <header class="app-topbar">
+      <div class="topbar-inner">
+        <div class="brand-box">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 4v9h10V4"/>
+              <path d="M5 13h14"/>
+              <path d="M6 13v7"/>
+              <path d="M18 13v7"/>
+              <path d="M7 8.5h10"/>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title">Mi Alquiler</div>
+            <p class="brand-subtitle">Sillas, mesas y manteles</p>
+          </div>
+        </div>
+
+        <nav class="segmented-nav desktop-nav" aria-label="Menú principal">
+          
       <button type="button" class="nav-tab active" data-tab="inicio" id="tab-inicio">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.5"/><path d="M9.5 21v-6h5v6"/></svg>
         <span>Inicio</span>
@@ -1341,16 +1539,24 @@ a:focus-visible {
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v9h10V4"/><path d="M5 13h14"/><path d="M6 13v7"/><path d="M18 13v7"/><path d="M7 8.5h10"/></svg>
         <span>Inventario</span>
       </button>
-      </nav>
-    </div>
-  </header>
+        </nav>
 
-  <main class="main-container">
-    <div id="app-view"></div>
-  </main>
+        <div class="topbar-actions hidden" id="topbar-user-actions">
+          <button type="button" class="logout-pill" id="btn-logout" title="Cerrar sesión en este dispositivo">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span class="logout-user-name" id="logout-user-name"></span>
+            <span>Salir</span>
+          </button>
+        </div>
+      </div>
+    </header>
 
-  <nav class="mobile-tabbar" aria-label="Menú móvil">
-    
+    <main class="main-container">
+      <div id="app-view"></div>
+    </main>
+
+    <nav class="mobile-tabbar" aria-label="Menú móvil">
+      
       <button type="button" class="nav-tab active" data-tab="inicio" id="mtab-inicio">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.5"/><path d="M9.5 21v-6h5v6"/></svg>
         <span>Inicio</span>
@@ -1369,7 +1575,8 @@ a:focus-visible {
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v9h10V4"/><path d="M5 13h14"/><path d="M6 13v7"/><path d="M18 13v7"/><path d="M7 8.5h10"/></svg>
         <span>Inventario</span>
       </button>
-  </nav>
+    </nav>
+  </div>
 
   <div class="modal-backdrop hidden" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-dialog">
@@ -2087,6 +2294,9 @@ a:focus-visible {
 (function (globalScope) {
   const SYNC_CFG_KEY = 'mi_alquiler_gh_sync_v1';
   const PENDING_SYNC_KEY = 'mi_alquiler_pending_sync_v1';
+  const AUTH_USER_KEY = 'mi_alquiler_auth_user_v1';
+  const BACKEND_SHA_KEY = 'mi_alquiler_backend_sha_v1';
+  const BACKEND_BOUND_KEY = 'mi_alquiler_backend_bound_v1';
 
   const DEFAULT_SYNC_TARGET = {
     owner: 'jrami169',
@@ -2264,7 +2474,9 @@ a:focus-visible {
       getInitialDatabase,
       getLocalDb,
       applySyncedDb,
-      onActivatedToast
+      onActivatedToast,
+      onAuthRequired,
+      onBackendUserSync
     } = options;
 
     let syncTimer = null;
@@ -2291,6 +2503,49 @@ a:focus-visible {
       storage.setItem(SYNC_CFG_KEY, JSON.stringify(cfg));
     }
 
+    function loadCachedAuthUser() {
+      try {
+        const raw = storage.getItem(AUTH_USER_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.nombre) return parsed;
+      } catch (_) {}
+      return null;
+    }
+
+    function saveCachedAuthUser(user) {
+      if (!user) {
+        storage.removeItem(AUTH_USER_KEY);
+        return;
+      }
+      storage.setItem(AUTH_USER_KEY, JSON.stringify({
+        nombre: String(user.nombre || 'Usuario'),
+        cedulaMasked: String(user.cedulaMasked || '••••')
+      }));
+    }
+
+    function isBackendBound() {
+      return storage.getItem(BACKEND_BOUND_KEY) === 'true';
+    }
+
+    function setBackendBound(flag) {
+      if (flag) storage.setItem(BACKEND_BOUND_KEY, 'true');
+      else storage.removeItem(BACKEND_BOUND_KEY);
+    }
+
+    function getBackendSha() {
+      return storage.getItem(BACKEND_SHA_KEY) || null;
+    }
+
+    function saveBackendSha(sha) {
+      if (!sha) storage.removeItem(BACKEND_SHA_KEY);
+      else storage.setItem(BACKEND_SHA_KEY, String(sha));
+    }
+
+    function isBackendActive() {
+      return Boolean(loadCachedAuthUser());
+    }
+
     function isPending() {
       return storage.getItem(PENDING_SYNC_KEY) === 'true';
     }
@@ -2299,7 +2554,117 @@ a:focus-visible {
       storage.setItem(PENDING_SYNC_KEY, flag ? 'true' : 'false');
     }
 
-    async function fetchRemote(cfg) {
+    async function detectBackendAuth() {
+      try {
+        const res = await fetchImpl('/api/auth', {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store'
+        });
+        if (res.status === 404) {
+          return { available: false };
+        }
+        const ct = String(res.headers && res.headers.get ? res.headers.get('content-type') || '' : '');
+        if (!ct.includes('application/json')) {
+          return { available: false };
+        }
+        const data = await res.json();
+        setBackendBound(true);
+        if (data && data.authenticated && data.user) {
+          saveCachedAuthUser(data.user);
+          if (onBackendUserSync) onBackendUserSync(data.user);
+        } else if (data && data.authenticated === false && !res.status.toString().startsWith('5')) {
+          saveCachedAuthUser(null);
+          saveBackendSha(null);
+        }
+        return {
+          available: true,
+          authenticated: Boolean(data && data.authenticated),
+          user: (data && data.user) || null,
+          setupMissing: Boolean(data && data.setupMissing),
+          error: (data && data.error) || null
+        };
+      } catch (err) {
+        return { available: false, networkError: true, error: err && err.message ? err.message : 'Sin conexión' };
+      }
+    }
+
+    async function pullBackendDatosOnLogin() {
+      const res = await fetchImpl('/api/datos', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (res.status === 401) {
+        saveCachedAuthUser(null);
+        saveBackendSha(null);
+        if (onAuthRequired) onAuthRequired();
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(`Error cargando datos (${res.status})`);
+      }
+      const data = await res.json();
+      if (data.user) {
+        saveCachedAuthUser(data.user);
+        if (onBackendUserSync) onBackendUserSync(data.user);
+      }
+      saveBackendSha(data.sha || null);
+      if (data.db) {
+        const nextDb = normalizeDb(data.db, getInitialDatabase);
+        setPending(false);
+        applySyncedDb(nextDb);
+        return nextDb;
+      }
+      return null;
+    }
+
+    async function loginWithCedulaPin(cedula, pin) {
+      const res = await fetchImpl('/api/auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'login', cedula, pin })
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (_) {}
+      if (!res.ok || !data.ok) {
+        return {
+          ok: false,
+          status: res.status,
+          code: data.code || null,
+          error: data.error || 'Cédula o PIN incorrectos. Verifica e intenta de nuevo.'
+        };
+      }
+      setBackendBound(true);
+      saveCachedAuthUser(data.user);
+      if (onBackendUserSync && data.user) onBackendUserSync(data.user);
+      await pullBackendDatosOnLogin();
+      return { ok: true, user: data.user };
+    }
+
+    async function logoutBackend() {
+      if (isBackendActive() && isPending() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        try {
+          await runPushNow();
+        } catch (_) {}
+      }
+      try {
+        await fetchImpl('/api/auth', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'logout' })
+        });
+      } catch (_) {}
+      saveCachedAuthUser(null);
+      saveBackendSha(null);
+      setPending(false);
+    }
+
+    async function fetchRemoteGithub(cfg) {
       const url = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${cfg.path}?ref=${encodeURIComponent(cfg.branch)}&t=${Date.now()}`;
       const res = await fetchImpl(url, {
         cache: 'no-store',
@@ -2323,7 +2688,7 @@ a:focus-visible {
       return { sha: data.sha, db: parsed };
     }
 
-    async function putRemote(cfg, dbObj, sha, message) {
+    async function putRemoteGithub(cfg, dbObj, sha, message) {
       const url = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${cfg.path}`;
       const payload = {
         message: message || 'Actualizar datos desde Mi Alquiler',
@@ -2357,22 +2722,61 @@ a:focus-visible {
       return data.content?.sha || null;
     }
 
+    async function pushBackendNow() {
+      const localDb = normalizeDb(getLocalDb(), getInitialDatabase);
+      const res = await fetchImpl('/api/datos', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          db: localDb,
+          sha: getBackendSha()
+        })
+      });
+      if (res.status === 401) {
+        saveCachedAuthUser(null);
+        saveBackendSha(null);
+        if (onAuthRequired) onAuthRequired();
+        return false;
+      }
+      if (!res.ok) {
+        throw new Error(`Servidor PUT error ${res.status}`);
+      }
+      const data = await res.json();
+      if (data.sha) saveBackendSha(data.sha);
+      setPending(false);
+      if (data.db) {
+        const currentLocal = normalizeDb(getLocalDb(), getInitialDatabase);
+        const serverDb = normalizeDb(data.db, getInitialDatabase);
+        if (serverDb.updated_at !== currentLocal.updated_at ||
+            serverDb.clientes.length !== currentLocal.clientes.length ||
+            serverDb.prestamos.length !== currentLocal.prestamos.length) {
+          const reconciled = mergeDatabases(currentLocal, serverDb, getInitialDatabase);
+          applySyncedDb(reconciled);
+        }
+      }
+      return true;
+    }
+
     async function runPushNow() {
-      const cfg = loadConfig();
-      if (!cfg) return false;
+      const useBackend = isBackendActive();
+      const cfg = useBackend ? null : loadConfig();
+      if (!useBackend && !cfg) return false;
       if (inFlight) {
         queuedAgain = true;
         return false;
       }
       inFlight = true;
       try {
+        if (useBackend) {
+          return await pushBackendNow();
+        }
         for (let attempt = 0; attempt < 3; attempt++) {
           let localDb = normalizeDb(getLocalDb(), getInitialDatabase);
           let shaToUse = cfg.lastSha;
 
-          // Fetch remote SHA first if unknown or retrying after conflict
           if (!shaToUse || attempt > 0) {
-            const remote = await fetchRemote(cfg);
+            const remote = await fetchRemoteGithub(cfg);
             shaToUse = remote.sha;
             if (remote.db) {
               const merged = mergeDatabases(localDb, remote.db, getInitialDatabase);
@@ -2382,7 +2786,7 @@ a:focus-visible {
           }
 
           try {
-            const nextSha = await putRemote(
+            const nextSha = await putRemoteGithub(
               cfg,
               localDb,
               shaToUse,
@@ -2416,8 +2820,7 @@ a:focus-visible {
     }
 
     function schedulePush() {
-      const cfg = loadConfig();
-      if (!cfg) return;
+      if (!isBackendActive() && !loadConfig()) return;
       setPending(true);
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
@@ -2427,6 +2830,45 @@ a:focus-visible {
     }
 
     async function pullOrReconcileOnStart() {
+      if (isBackendActive()) {
+        if (isPending()) {
+          await runPushNow();
+          return;
+        }
+        try {
+          const res = await fetchImpl('/api/datos', {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store'
+          });
+          if (res.status === 401) {
+            saveCachedAuthUser(null);
+            saveBackendSha(null);
+            if (onAuthRequired) onAuthRequired();
+            return;
+          }
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.user) {
+            saveCachedAuthUser(data.user);
+            if (onBackendUserSync) onBackendUserSync(data.user);
+          }
+          const lastSha = getBackendSha();
+          if (data.db && data.sha && data.sha !== lastSha) {
+            const localDb = normalizeDb(getLocalDb(), getInitialDatabase);
+            let nextDb = normalizeDb(data.db, getInitialDatabase);
+            if (!lastSha && !isDbEmptyUserRecords(localDb)) {
+              nextDb = mergeDatabases(localDb, nextDb, getInitialDatabase);
+            }
+            saveBackendSha(data.sha);
+            applySyncedDb(nextDb);
+          }
+        } catch (err) {
+          console.warn('No se pudo consultar actualización remota:', err.message);
+        }
+        return;
+      }
+
       const cfg = loadConfig();
       if (!cfg) return;
       if (isPending()) {
@@ -2434,11 +2876,10 @@ a:focus-visible {
         return;
       }
       try {
-        const remote = await fetchRemote(cfg);
+        const remote = await fetchRemoteGithub(cfg);
         if (remote.db && remote.sha && remote.sha !== cfg.lastSha) {
           const localDb = normalizeDb(getLocalDb(), getInitialDatabase);
           let nextDb = remote.db;
-          // If local had unsynced user records while lastSha was unset, merge instead of losing local
           if (!cfg.lastSha && !isDbEmptyUserRecords(localDb)) {
             nextDb = mergeDatabases(localDb, remote.db, getInitialDatabase);
           }
@@ -2457,7 +2898,7 @@ a:focus-visible {
       if (!candidate) return false;
 
       try {
-        const remote = await fetchRemote(candidate);
+        const remote = await fetchRemoteGithub(candidate);
         const localDb = normalizeDb(getLocalDb(), getInitialDatabase);
         const nextCfg = { ...candidate, lastSha: remote.sha, lastSyncAt: new Date().toISOString() };
         saveConfig(nextCfg);
@@ -2489,7 +2930,15 @@ a:focus-visible {
     return {
       loadConfig,
       saveConfig,
+      loadCachedAuthUser,
+      saveCachedAuthUser,
+      isBackendBound,
+      setBackendBound,
+      isBackendActive,
       isPending,
+      detectBackendAuth,
+      loginWithCedulaPin,
+      logoutBackend,
       schedulePush,
       runPushNow,
       pullOrReconcileOnStart,
@@ -2534,12 +2983,74 @@ a:focus-visible {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
       } catch (_) {}
-      if (document.getElementById('app-view')) {
+      const shell = document.getElementById('app-shell');
+      if (shell && !shell.classList.contains('hidden') && document.getElementById('app-view')) {
         renderAll();
       }
     },
-    onActivatedToast: (msg, type) => showToast(msg, type)
+    onActivatedToast: (msg, type) => showToast(msg, type),
+    onAuthRequired: () => {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch (_) {}
+      db = normalizeDb(getInitialDatabase(), getInitialDatabase);
+      showAuthGate('Tu sesión venció o fue desactivada. Ingresa nuevamente.');
+    },
+    onBackendUserSync: (user) => {
+      updateTopbarUser(user);
+    }
   });
+
+  function updateTopbarUser(user) {
+    const wrap = document.getElementById('topbar-user-actions');
+    const nameEl = document.getElementById('logout-user-name');
+    if (!wrap || !nameEl) return;
+    if (user && user.nombre) {
+      nameEl.textContent = user.nombre;
+      wrap.classList.remove('hidden');
+    } else {
+      nameEl.textContent = '';
+      wrap.classList.add('hidden');
+    }
+  }
+
+  function showAuthGate(errorMsg = '') {
+    closeModal();
+    const shell = document.getElementById('app-shell');
+    const gate = document.getElementById('auth-gate');
+    const errEl = document.getElementById('auth-error');
+    const cedulaInput = document.getElementById('auth-cedula');
+    const submitBtn = document.getElementById('auth-submit');
+
+    updateTopbarUser(null);
+    if (shell) shell.classList.add('hidden');
+    if (gate) gate.classList.remove('hidden');
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Ingresar';
+    }
+    if (errEl) {
+      if (errorMsg) {
+        errEl.textContent = errorMsg;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
+      }
+    }
+    if (cedulaInput) {
+      setTimeout(() => cedulaInput.focus(), 40);
+    }
+  }
+
+  function unlockAppShell(user = null) {
+    const gate = document.getElementById('auth-gate');
+    const shell = document.getElementById('app-shell');
+    if (gate) gate.classList.add('hidden');
+    if (shell) shell.classList.remove('hidden');
+    updateTopbarUser(user);
+    renderAll();
+  }
 
   db = loadDatabase();
 
@@ -2599,9 +3110,7 @@ a:focus-visible {
     } catch (e) {
       console.warn('Error leyendo localStorage:', e);
     }
-    const fresh = normalizeDb(getInitialDatabase(), getInitialDatabase);
-    saveDatabase(fresh, true);
-    return fresh;
+    return normalizeDb(getInitialDatabase(), getInitialDatabase);
   }
 
   function saveDatabase(nextDb = db, skipRemoteSync = false) {
@@ -4891,6 +5400,34 @@ a:focus-visible {
     });
   }
 
+  function openLogoutConfirmModal() {
+    openModal('Cerrar sesión', `
+      <p style="margin:0;color:var(--ink-secondary);">
+        ¿Quieres salir de <strong>Mi Alquiler</strong> en este dispositivo? Para volver a entrar deberás ingresar tu número de cédula y tu PIN.
+      </p>
+    `, `
+      <button type="button" class="btn btn-outline" id="logout-cancel">Cancelar</button>
+      <button type="button" class="btn btn-lg btn-danger" id="logout-confirm">Sí, cerrar sesión</button>
+    `);
+    document.getElementById('logout-cancel').addEventListener('click', closeModal);
+    document.getElementById('logout-confirm').addEventListener('click', async () => {
+      const btn = document.getElementById('logout-confirm');
+      btn.disabled = true;
+      btn.textContent = 'Saliendo...';
+      await syncManager.logoutBackend();
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch (_) {}
+      db = normalizeDb(getInitialDatabase(), getInitialDatabase);
+      const cedEl = document.getElementById('auth-cedula');
+      const pinEl = document.getElementById('auth-pin');
+      if (cedEl) cedEl.value = '';
+      if (pinEl) pinEl.value = '';
+      showAuthGate();
+      showToast('Sesión cerrada.');
+    });
+  }
+
   // ---------- Bootstrap ----------
   document.addEventListener('DOMContentLoaded', async () => {
     document.querySelectorAll('.nav-tab').forEach(btn => {
@@ -4907,17 +5444,112 @@ a:focus-visible {
       }
     });
 
-    renderAll();
-    checkLocalServer();
+    const logoutBtn = document.getElementById('btn-logout');
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', openLogoutConfirmModal);
+    }
+
+    const pinInput = document.getElementById('auth-pin');
+    const pinToggle = document.getElementById('auth-pin-toggle');
+    if (pinToggle && pinInput) {
+      pinToggle.addEventListener('click', () => {
+        pinInput.type = pinInput.type === 'password' ? 'text' : 'password';
+        pinInput.focus();
+      });
+    }
+
+    const authForm = document.getElementById('auth-form');
+    if (authForm) {
+      authForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const cedEl = document.getElementById('auth-cedula');
+        const pinEl = document.getElementById('auth-pin');
+        const errEl = document.getElementById('auth-error');
+        const btn = document.getElementById('auth-submit');
+
+        const cedula = (cedEl ? cedEl.value : '').replace(/\D/g, '');
+        const pin = (pinEl ? pinEl.value : '').replace(/\D/g, '');
+
+        const setErr = (msg) => {
+          if (!errEl) return;
+          if (msg) {
+            errEl.textContent = msg;
+            errEl.classList.remove('hidden');
+          } else {
+            errEl.textContent = '';
+            errEl.classList.add('hidden');
+          }
+        };
+
+        if (!cedula || cedula.length < 4) {
+          setErr('Por favor escribe tu número de cédula.');
+          if (cedEl) cedEl.focus();
+          return;
+        }
+        if (!/^\d{4}$/.test(pin)) {
+          setErr('Por favor escribe tu PIN numérico de 4 dígitos.');
+          if (pinEl) pinEl.focus();
+          return;
+        }
+
+        setErr('');
+        btn.disabled = true;
+        btn.textContent = 'Verificando...';
+
+        try {
+          const result = await syncManager.loginWithCedulaPin(cedula, pin);
+          if (!result.ok) {
+            setErr(result.error || 'Cédula o PIN incorrectos.');
+            btn.disabled = false;
+            btn.textContent = 'Ingresar';
+            if (pinEl) pinEl.select();
+            return;
+          }
+          if (pinEl) pinEl.value = '';
+          unlockAppShell(result.user);
+          showToast(`¡Bienvenido(a), ${result.user.nombre}!`);
+        } catch (_) {
+          setErr('No se pudo conectar. Verifica tu internet e intenta de nuevo.');
+          btn.disabled = false;
+          btn.textContent = 'Ingresar';
+        }
+      });
+    }
 
     const rawHash = window.location.hash || '';
     if (rawHash.startsWith('#activar=')) {
       try {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
       } catch (_) {}
+      unlockAppShell(null);
       await syncManager.activateFromHash(rawHash);
-    } else {
+    } else if (window.location.protocol === 'file:' || syncManager.loadConfig()) {
+      unlockAppShell(null);
+      checkLocalServer();
       syncManager.pullOrReconcileOnStart();
+    } else {
+      const cachedUser = syncManager.loadCachedAuthUser();
+      if (cachedUser) {
+        unlockAppShell(cachedUser);
+        syncManager.pullOrReconcileOnStart();
+      } else {
+        const status = await syncManager.detectBackendAuth();
+        if (status.available && status.authenticated) {
+          await syncManager.pullOrReconcileOnStart();
+          unlockAppShell(status.user);
+        } else if (status.available && !status.authenticated) {
+          try {
+            localStorage.removeItem(STORAGE_KEY);
+          } catch (_) {}
+          db = normalizeDb(getInitialDatabase(), getInitialDatabase);
+          showAuthGate(status.setupMissing ? 'Falta configurar GITHUB_TOKEN en Vercel.' : '');
+        } else if (status.networkError && (syncManager.isBackendBound() || window.location.hostname.endsWith('.vercel.app'))) {
+          showAuthGate('Sin conexión a internet. Conéctate para ingresar con tu cédula y PIN.');
+        } else {
+          unlockAppShell(null);
+          checkLocalServer();
+        }
+      }
     }
 
     window.addEventListener('online', () => {

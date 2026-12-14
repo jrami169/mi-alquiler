@@ -52,6 +52,7 @@ async function main() {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mi Alquiler — Gestión de Sillas, Mesas y Manteles</title>
   <meta name="description" content="Aplicativo sencillo y elegante para administrar clientes, inventario, préstamos, cobros y transporte de alquiler de sillas, mesas, manteles y dispensadores.">
+  <meta name="robots" content="noindex, nofollow">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230071E3'/%3E%3Cpath d='M20 14v22h24V14M16 36h32M18 36v14M46 36v14M20 24h24' fill='none' stroke='%23ffffff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -61,11 +62,11 @@ ${css}
   </style>
 </head>
 <body>
-  <header class="app-topbar">
-    <div class="topbar-inner">
-      <div class="brand-box">
-        <div class="brand-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <section id="auth-gate" class="auth-gate hidden" aria-label="Ingreso seguro">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="auth-badge" aria-hidden="true">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M7 4v9h10V4"/>
             <path d="M5 13h14"/>
             <path d="M6 13v7"/>
@@ -73,25 +74,76 @@ ${css}
             <path d="M7 8.5h10"/>
           </svg>
         </div>
-        <div>
-          <div class="brand-title">Mi Alquiler</div>
-          <p class="brand-subtitle">Sillas, mesas y manteles</p>
-        </div>
+        <h1 class="auth-title">Mi Alquiler</h1>
+        <p class="auth-subtitle">Ingresa con tu cédula y PIN</p>
       </div>
 
-      <nav class="segmented-nav desktop-nav" aria-label="Menú principal">
-        ${navButtons('tab')}
-      </nav>
+      <form id="auth-form" class="auth-form" novalidate>
+        <div class="field-group">
+          <label class="field-label" for="auth-cedula">Número de cédula</label>
+          <input type="text" id="auth-cedula" class="input" inputmode="numeric" autocomplete="username" placeholder="Ej: 1020304050" required>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="auth-pin">PIN de 4 dígitos</label>
+          <div class="pin-wrap">
+            <input type="password" id="auth-pin" class="input" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="••••" required>
+            <button type="button" class="pin-toggle-btn" id="auth-pin-toggle" aria-label="Mostrar u ocultar PIN">
+              <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="auth-error" class="auth-error hidden" role="alert"></div>
+
+        <button type="submit" class="btn btn-lg btn-primary" id="auth-submit" style="width:100%;">Ingresar</button>
+      </form>
+
+      <p class="auth-note">Acceso exclusivo para personas autorizadas. Tu sesión quedará recordada en este dispositivo.</p>
     </div>
-  </header>
+  </section>
 
-  <main class="main-container">
-    <div id="app-view"></div>
-  </main>
+  <div id="app-shell" class="hidden">
+    <header class="app-topbar">
+      <div class="topbar-inner">
+        <div class="brand-box">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 4v9h10V4"/>
+              <path d="M5 13h14"/>
+              <path d="M6 13v7"/>
+              <path d="M18 13v7"/>
+              <path d="M7 8.5h10"/>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title">Mi Alquiler</div>
+            <p class="brand-subtitle">Sillas, mesas y manteles</p>
+          </div>
+        </div>
 
-  <nav class="mobile-tabbar" aria-label="Menú móvil">
-    ${navButtons('mtab')}
-  </nav>
+        <nav class="segmented-nav desktop-nav" aria-label="Menú principal">
+          ${navButtons('tab')}
+        </nav>
+
+        <div class="topbar-actions hidden" id="topbar-user-actions">
+          <button type="button" class="logout-pill" id="btn-logout" title="Cerrar sesión en este dispositivo">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span class="logout-user-name" id="logout-user-name"></span>
+            <span>Salir</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-container">
+      <div id="app-view"></div>
+    </main>
+
+    <nav class="mobile-tabbar" aria-label="Menú móvil">
+      ${navButtons('mtab')}
+    </nav>
+  </div>
 
   <div class="modal-backdrop hidden" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-dialog">
@@ -119,9 +171,13 @@ ${safeScript(appJs)}
 </html>
 `;
 
+  const publicDir = path.join(outDir, 'public');
+  fs.mkdirSync(publicDir, { recursive: true });
   const htmlOutPath = path.join(outDir, 'index.html');
+  const publicHtmlOutPath = path.join(publicDir, 'index.html');
   fs.writeFileSync(htmlOutPath, html, 'utf8');
-  console.log('Generated HTML:', htmlOutPath, 'Size KB:', Math.round(fs.statSync(htmlOutPath).size / 1024));
+  fs.writeFileSync(publicHtmlOutPath, html, 'utf8');
+  console.log('Generated HTML:', htmlOutPath, 'and', publicHtmlOutPath, 'Size KB:', Math.round(fs.statSync(htmlOutPath).size / 1024));
 
   // 2. Generate clean initial relational Excel database
   const initDb = getInitialDatabase();

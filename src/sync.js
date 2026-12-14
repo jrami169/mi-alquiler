@@ -4,6 +4,9 @@
 (function (globalScope) {
   const SYNC_CFG_KEY = 'mi_alquiler_gh_sync_v1';
   const PENDING_SYNC_KEY = 'mi_alquiler_pending_sync_v1';
+  const AUTH_USER_KEY = 'mi_alquiler_auth_user_v1';
+  const BACKEND_SHA_KEY = 'mi_alquiler_backend_sha_v1';
+  const BACKEND_BOUND_KEY = 'mi_alquiler_backend_bound_v1';
 
   const DEFAULT_SYNC_TARGET = {
     owner: 'jrami169',
@@ -181,7 +184,9 @@
       getInitialDatabase,
       getLocalDb,
       applySyncedDb,
-      onActivatedToast
+      onActivatedToast,
+      onAuthRequired,
+      onBackendUserSync
     } = options;
 
     let syncTimer = null;
@@ -208,6 +213,49 @@
       storage.setItem(SYNC_CFG_KEY, JSON.stringify(cfg));
     }
 
+    function loadCachedAuthUser() {
+      try {
+        const raw = storage.getItem(AUTH_USER_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.nombre) return parsed;
+      } catch (_) {}
+      return null;
+    }
+
+    function saveCachedAuthUser(user) {
+      if (!user) {
+        storage.removeItem(AUTH_USER_KEY);
+        return;
+      }
+      storage.setItem(AUTH_USER_KEY, JSON.stringify({
+        nombre: String(user.nombre || 'Usuario'),
+        cedulaMasked: String(user.cedulaMasked || '••••')
+      }));
+    }
+
+    function isBackendBound() {
+      return storage.getItem(BACKEND_BOUND_KEY) === 'true';
+    }
+
+    function setBackendBound(flag) {
+      if (flag) storage.setItem(BACKEND_BOUND_KEY, 'true');
+      else storage.removeItem(BACKEND_BOUND_KEY);
+    }
+
+    function getBackendSha() {
+      return storage.getItem(BACKEND_SHA_KEY) || null;
+    }
+
+    function saveBackendSha(sha) {
+      if (!sha) storage.removeItem(BACKEND_SHA_KEY);
+      else storage.setItem(BACKEND_SHA_KEY, String(sha));
+    }
+
+    function isBackendActive() {
+      return Boolean(loadCachedAuthUser());
+    }
+
     function isPending() {
       return storage.getItem(PENDING_SYNC_KEY) === 'true';
     }
@@ -216,7 +264,117 @@
       storage.setItem(PENDING_SYNC_KEY, flag ? 'true' : 'false');
     }
 
-    async function fetchRemote(cfg) {
+    async function detectBackendAuth() {
+      try {
+        const res = await fetchImpl('/api/auth', {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store'
+        });
+        if (res.status === 404) {
+          return { available: false };
+        }
+        const ct = String(res.headers && res.headers.get ? res.headers.get('content-type') || '' : '');
+        if (!ct.includes('application/json')) {
+          return { available: false };
+        }
+        const data = await res.json();
+        setBackendBound(true);
+        if (data && data.authenticated && data.user) {
+          saveCachedAuthUser(data.user);
+          if (onBackendUserSync) onBackendUserSync(data.user);
+        } else if (data && data.authenticated === false && !res.status.toString().startsWith('5')) {
+          saveCachedAuthUser(null);
+          saveBackendSha(null);
+        }
+        return {
+          available: true,
+          authenticated: Boolean(data && data.authenticated),
+          user: (data && data.user) || null,
+          setupMissing: Boolean(data && data.setupMissing),
+          error: (data && data.error) || null
+        };
+      } catch (err) {
+        return { available: false, networkError: true, error: err && err.message ? err.message : 'Sin conexión' };
+      }
+    }
+
+    async function pullBackendDatosOnLogin() {
+      const res = await fetchImpl('/api/datos', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (res.status === 401) {
+        saveCachedAuthUser(null);
+        saveBackendSha(null);
+        if (onAuthRequired) onAuthRequired();
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(`Error cargando datos (${res.status})`);
+      }
+      const data = await res.json();
+      if (data.user) {
+        saveCachedAuthUser(data.user);
+        if (onBackendUserSync) onBackendUserSync(data.user);
+      }
+      saveBackendSha(data.sha || null);
+      if (data.db) {
+        const nextDb = normalizeDb(data.db, getInitialDatabase);
+        setPending(false);
+        applySyncedDb(nextDb);
+        return nextDb;
+      }
+      return null;
+    }
+
+    async function loginWithCedulaPin(cedula, pin) {
+      const res = await fetchImpl('/api/auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'login', cedula, pin })
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (_) {}
+      if (!res.ok || !data.ok) {
+        return {
+          ok: false,
+          status: res.status,
+          code: data.code || null,
+          error: data.error || 'Cédula o PIN incorrectos. Verifica e intenta de nuevo.'
+        };
+      }
+      setBackendBound(true);
+      saveCachedAuthUser(data.user);
+      if (onBackendUserSync && data.user) onBackendUserSync(data.user);
+      await pullBackendDatosOnLogin();
+      return { ok: true, user: data.user };
+    }
+
+    async function logoutBackend() {
+      if (isBackendActive() && isPending() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        try {
+          await runPushNow();
+        } catch (_) {}
+      }
+      try {
+        await fetchImpl('/api/auth', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'logout' })
+        });
+      } catch (_) {}
+      saveCachedAuthUser(null);
+      saveBackendSha(null);
+      setPending(false);
+    }
+
+    async function fetchRemoteGithub(cfg) {
       const url = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${cfg.path}?ref=${encodeURIComponent(cfg.branch)}&t=${Date.now()}`;
       const res = await fetchImpl(url, {
         cache: 'no-store',
@@ -240,7 +398,7 @@
       return { sha: data.sha, db: parsed };
     }
 
-    async function putRemote(cfg, dbObj, sha, message) {
+    async function putRemoteGithub(cfg, dbObj, sha, message) {
       const url = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${cfg.path}`;
       const payload = {
         message: message || 'Actualizar datos desde Mi Alquiler',
@@ -274,22 +432,61 @@
       return data.content?.sha || null;
     }
 
+    async function pushBackendNow() {
+      const localDb = normalizeDb(getLocalDb(), getInitialDatabase);
+      const res = await fetchImpl('/api/datos', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          db: localDb,
+          sha: getBackendSha()
+        })
+      });
+      if (res.status === 401) {
+        saveCachedAuthUser(null);
+        saveBackendSha(null);
+        if (onAuthRequired) onAuthRequired();
+        return false;
+      }
+      if (!res.ok) {
+        throw new Error(`Servidor PUT error ${res.status}`);
+      }
+      const data = await res.json();
+      if (data.sha) saveBackendSha(data.sha);
+      setPending(false);
+      if (data.db) {
+        const currentLocal = normalizeDb(getLocalDb(), getInitialDatabase);
+        const serverDb = normalizeDb(data.db, getInitialDatabase);
+        if (serverDb.updated_at !== currentLocal.updated_at ||
+            serverDb.clientes.length !== currentLocal.clientes.length ||
+            serverDb.prestamos.length !== currentLocal.prestamos.length) {
+          const reconciled = mergeDatabases(currentLocal, serverDb, getInitialDatabase);
+          applySyncedDb(reconciled);
+        }
+      }
+      return true;
+    }
+
     async function runPushNow() {
-      const cfg = loadConfig();
-      if (!cfg) return false;
+      const useBackend = isBackendActive();
+      const cfg = useBackend ? null : loadConfig();
+      if (!useBackend && !cfg) return false;
       if (inFlight) {
         queuedAgain = true;
         return false;
       }
       inFlight = true;
       try {
+        if (useBackend) {
+          return await pushBackendNow();
+        }
         for (let attempt = 0; attempt < 3; attempt++) {
           let localDb = normalizeDb(getLocalDb(), getInitialDatabase);
           let shaToUse = cfg.lastSha;
 
-          // Fetch remote SHA first if unknown or retrying after conflict
           if (!shaToUse || attempt > 0) {
-            const remote = await fetchRemote(cfg);
+            const remote = await fetchRemoteGithub(cfg);
             shaToUse = remote.sha;
             if (remote.db) {
               const merged = mergeDatabases(localDb, remote.db, getInitialDatabase);
@@ -299,7 +496,7 @@
           }
 
           try {
-            const nextSha = await putRemote(
+            const nextSha = await putRemoteGithub(
               cfg,
               localDb,
               shaToUse,
@@ -333,8 +530,7 @@
     }
 
     function schedulePush() {
-      const cfg = loadConfig();
-      if (!cfg) return;
+      if (!isBackendActive() && !loadConfig()) return;
       setPending(true);
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
@@ -344,6 +540,45 @@
     }
 
     async function pullOrReconcileOnStart() {
+      if (isBackendActive()) {
+        if (isPending()) {
+          await runPushNow();
+          return;
+        }
+        try {
+          const res = await fetchImpl('/api/datos', {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store'
+          });
+          if (res.status === 401) {
+            saveCachedAuthUser(null);
+            saveBackendSha(null);
+            if (onAuthRequired) onAuthRequired();
+            return;
+          }
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.user) {
+            saveCachedAuthUser(data.user);
+            if (onBackendUserSync) onBackendUserSync(data.user);
+          }
+          const lastSha = getBackendSha();
+          if (data.db && data.sha && data.sha !== lastSha) {
+            const localDb = normalizeDb(getLocalDb(), getInitialDatabase);
+            let nextDb = normalizeDb(data.db, getInitialDatabase);
+            if (!lastSha && !isDbEmptyUserRecords(localDb)) {
+              nextDb = mergeDatabases(localDb, nextDb, getInitialDatabase);
+            }
+            saveBackendSha(data.sha);
+            applySyncedDb(nextDb);
+          }
+        } catch (err) {
+          console.warn('No se pudo consultar actualización remota:', err.message);
+        }
+        return;
+      }
+
       const cfg = loadConfig();
       if (!cfg) return;
       if (isPending()) {
@@ -351,11 +586,10 @@
         return;
       }
       try {
-        const remote = await fetchRemote(cfg);
+        const remote = await fetchRemoteGithub(cfg);
         if (remote.db && remote.sha && remote.sha !== cfg.lastSha) {
           const localDb = normalizeDb(getLocalDb(), getInitialDatabase);
           let nextDb = remote.db;
-          // If local had unsynced user records while lastSha was unset, merge instead of losing local
           if (!cfg.lastSha && !isDbEmptyUserRecords(localDb)) {
             nextDb = mergeDatabases(localDb, remote.db, getInitialDatabase);
           }
@@ -374,7 +608,7 @@
       if (!candidate) return false;
 
       try {
-        const remote = await fetchRemote(candidate);
+        const remote = await fetchRemoteGithub(candidate);
         const localDb = normalizeDb(getLocalDb(), getInitialDatabase);
         const nextCfg = { ...candidate, lastSha: remote.sha, lastSyncAt: new Date().toISOString() };
         saveConfig(nextCfg);
@@ -406,7 +640,15 @@
     return {
       loadConfig,
       saveConfig,
+      loadCachedAuthUser,
+      saveCachedAuthUser,
+      isBackendBound,
+      setBackendBound,
+      isBackendActive,
       isPending,
+      detectBackendAuth,
+      loginWithCedulaPin,
+      logoutBackend,
       schedulePush,
       runPushNow,
       pullOrReconcileOnStart,

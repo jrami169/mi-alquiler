@@ -1,26 +1,24 @@
 # Mi Alquiler
 
-Aplicativo web sencillo, limpio y diseñado con estética Apple para la gestión de alquiler de sillas, mesas, manteles y dispensadores.
+Aplicativo web sencillo, limpio y diseñado con estética Apple para la gestión de alquiler de sillas, mesas, manteles y dispensadores, con ingreso seguro por **cédula + PIN** y sincronización automática en cualquier dispositivo.
 
-- **Aplicación web (GitHub Pages):** https://jrami169.github.io/mi-alquiler/
+- **Repositorio de la app y API (Vercel):** `jrami169/mi-alquiler`
 - **Base de datos privada en vivo:** repositorio privado `jrami169/mi-alquiler-datos`
 
-## Arquitectura de sincronización segura ($0)
-- **`jrami169/mi-alquiler` (público):** sirve únicamente el aplicativo web (`index.html`). No almacena datos de clientes ni tokens.
-- **`jrami169/mi-alquiler-datos` (privado):** almacena los registros reales en `datos.json` y regenera automáticamente `Base_Datos_Mi_Alquiler.xlsx` y los archivos `.csv` mediante GitHub Actions.
-- **Offline-first:** cada acción se guarda al instante en el navegador y se sincroniza en segundo plano con el repositorio privado. Si el equipo está sin señal, queda en cola y se sincroniza al recuperar conexión.
+## Arquitectura segura (`$0`)
+- **`jrami169/mi-alquiler`:** contiene la interfaz (`public/index.html`) y las funciones serverless de Vercel (`api/auth.mjs` y `api/datos.mjs`) que validan cédula + PIN en el servidor, entregan cookie segura `HttpOnly` (recordada 90 días) y sincronizan los datos contra `jrami169/mi-alquiler-datos`.
+- **`jrami169/mi-alquiler-datos` (privado):** almacena los registros reales (`datos.json`), la lista privada de personas autorizadas (`autorizados.json`) y regenera automáticamente `Base_Datos_Mi_Alquiler.xlsx` y los `.csv` vía GitHub Actions.
 
-## Activar sincronización en el dispositivo de tu tía (una sola vez)
-1. En GitHub: **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-2. En **Repository access**, elige **Only select repositories** → `mi-alquiler-datos`.
-3. En **Repository permissions**, activa **Contents: Read and write** y genera el token.
-4. En el celular o computador de tu tía, abre una sola vez el enlace:
-   `https://jrami169.github.io/mi-alquiler/#activar=TU_TOKEN_AQUI`
-   La aplicación guarda la llave internamente, borra el parámetro de la barra de direcciones al instante y queda sincronizada sin mostrar opciones técnicas.
+## Cómo publicar en Vercel (una sola vez)
+1. Entra a **vercel.com** con tu cuenta de GitHub (`jrami169`), plan **Hobby** (`$0`).
+2. Importa el repositorio `jrami169/mi-alquiler` (`vercel.json` ya configura `npm run build` y `public/`).
+3. En **Environment Variables**, agrega:
+   - `GITHUB_TOKEN`: tu Fine-grained token (`Contents: Read and write` sobre `jrami169/mi-alquiler-datos`).
+   - `USUARIOS_AUTORIZADOS` *(opcional si prefieres configurarlos aquí o directo en `autorizados.json`)*: por ejemplo `1020304050:4829:Tía,987654321:1950:Juan`.
+4. Pulsa **Deploy**. Obtendrás un enlace único que funciona de inmediato en cualquier celular o computador ingresando solo la cédula y el PIN de 4 dígitos autorizados.
 
 ## Cómo compilar cambios de código
 ```bash
 npm install
 npm run build
 ```
-Luego haz `git add`, `git commit` y `git push` a `main` para actualizar `https://jrami169.github.io/mi-alquiler/`.
