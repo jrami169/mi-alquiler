@@ -1,0 +1,7 @@
+id_articulo,nombre_articulo,categoria,cantidad_total,valor_unitario,activo,ultima_actualizacion,notas
+ART-001,Sillas blancas,Sillas,37,1000,Sí,2026-12-14,Silla plástica blanca estándar
+ART-002,Sillas duras,Sillas,29,1000,Sí,2026-12-14,Silla rígida / dura
+ART-003,Mesas,Mesas,3,18000,Sí,2026-12-14,Mesa para eventos
+ART-004,Manteles blancos,Mantelería,2,18000,Sí,2026-12-14,Mantel blanco para mesa
+ART-005,Manteles de cuadros,Mantelería,2,10000,Sí,2026-12-14,Mantel estampado de cuadros
+ART-006,Dispensadores,Dispensadores,2,30000,Sí,2026-12-14,Dispensador de bebidas

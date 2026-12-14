@@ -1,0 +1,1 @@
+id_prestamo,id_cliente,fecha_prestamo,fecha_devolucion,devuelto,fecha_devolucion_real,tuvo_transporte,costo_transporte,estado_pago,monto_pagado,observaciones

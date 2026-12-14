@@ -1,0 +1,12 @@
+{
+  "name": "mi-alquiler",
+  "version": "1.0.0",
+  "description": "Aplicativo web Mi Alquiler para gestión de clientes, inventario, préstamos y cobros",
+  "private": true,
+  "scripts": {
+    "build": "node src/build_all.js"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  }
+}

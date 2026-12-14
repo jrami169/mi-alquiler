@@ -1,0 +1,7 @@
+id_movimiento,id_articulo,fecha,tipo_movimiento,cantidad_anterior,cantidad_nueva,precio_anterior,precio_nuevo,motivo
+MOV-001,ART-001,2026-12-14,Inventario inicial,0,37,0,1000,Carga inicial de inventario
+MOV-002,ART-002,2026-12-14,Inventario inicial,0,29,0,1000,Carga inicial de inventario
+MOV-003,ART-003,2026-12-14,Inventario inicial,0,3,0,18000,Carga inicial de inventario
+MOV-004,ART-004,2026-12-14,Inventario inicial,0,2,0,18000,Carga inicial de inventario
+MOV-005,ART-005,2026-12-14,Inventario inicial,0,2,0,10000,Carga inicial de inventario
+MOV-006,ART-006,2026-12-14,Inventario inicial,0,2,0,30000,Carga inicial de inventario
