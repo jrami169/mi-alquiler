@@ -1291,13 +1291,28 @@ a:focus-visible {
     padding: 26px 20px;
   }
 
-  .logout-user-name {
+  .logout-user-name,
+  .pin-label-long {
     display: none;
+  }
+
+  .pin-label-short {
+    display: inline;
+  }
+
+  .logout-pill {
+    padding: 6px 11px;
+    gap: 5px;
+    font-size: 14px;
   }
 }
 
 .hidden {
   display: none !important;
+}
+
+.pin-label-short {
+  display: none;
 }
 
 .topbar-actions {

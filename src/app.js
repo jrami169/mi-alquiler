@@ -2462,6 +2462,126 @@
     });
   }
 
+  function openChangePinModal() {
+    const user = syncManager.loadCachedAuthUser();
+    openModal('Cambiar mi PIN', `
+      <form id="change-pin-form" class="cards-stack" novalidate>
+        <div class="inline-info">
+          Usuario conectado: <strong>${escapeHtml(user?.nombre || 'Usuario')}</strong> (${escapeHtml(user?.cedulaMasked || '••••')})
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="cpin-actual">PIN actual (4 dígitos) *</label>
+          <input type="password" id="cpin-actual" class="input" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="Ej: 1234" required>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label class="field-label" for="cpin-nuevo">Nuevo PIN (4 dígitos) *</label>
+            <input type="password" id="cpin-nuevo" class="input" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••" required>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="cpin-confirmar">Confirmar nuevo PIN *</label>
+            <input type="password" id="cpin-confirmar" class="input" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••" required>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-outline" id="cpin-toggle">${icon('eye', 'icon-sm')} Mostrar dígitos</button>
+          <span class="field-hint">Tu nuevo PIN servirá en todos tus dispositivos.</span>
+        </div>
+
+        <div id="cpin-error" class="auth-error hidden" role="alert"></div>
+      </form>
+    `, `
+      <button type="button" class="btn btn-outline" id="cpin-cancel">Cancelar</button>
+      <button type="button" class="btn btn-lg btn-primary" id="cpin-save">${icon('check')} Guardar nuevo PIN</button>
+    `);
+
+    const elActual = document.getElementById('cpin-actual');
+    const elNuevo = document.getElementById('cpin-nuevo');
+    const elConf = document.getElementById('cpin-confirmar');
+    const elErr = document.getElementById('cpin-error');
+    const btnToggle = document.getElementById('cpin-toggle');
+    const btnSave = document.getElementById('cpin-save');
+    const btnCancel = document.getElementById('cpin-cancel');
+
+    let shown = false;
+    btnToggle.addEventListener('click', () => {
+      shown = !shown;
+      const nextType = shown ? 'text' : 'password';
+      elActual.type = nextType;
+      elNuevo.type = nextType;
+      elConf.type = nextType;
+      btnToggle.innerHTML = `${icon('eye', 'icon-sm')} ${shown ? 'Ocultar dígitos' : 'Mostrar dígitos'}`;
+    });
+
+    btnCancel.addEventListener('click', closeModal);
+
+    const setErr = (msg) => {
+      if (msg) {
+        elErr.textContent = msg;
+        elErr.classList.remove('hidden');
+      } else {
+        elErr.textContent = '';
+        elErr.classList.add('hidden');
+      }
+    };
+
+    const submitPinChange = async () => {
+      const currentPin = (elActual.value || '').replace(/\D/g, '');
+      const newPin = (elNuevo.value || '').replace(/\D/g, '');
+      const confirmPin = (elConf.value || '').replace(/\D/g, '');
+
+      if (!/^\d{4}$/.test(currentPin)) {
+        setErr('Escribe tu PIN actual de 4 dígitos.');
+        elActual.focus();
+        return;
+      }
+      if (!/^\d{4}$/.test(newPin)) {
+        setErr('El nuevo PIN debe tener exactamente 4 dígitos numéricos.');
+        elNuevo.focus();
+        return;
+      }
+      if (newPin !== confirmPin) {
+        setErr('El nuevo PIN y la confirmación no coinciden.');
+        elConf.focus();
+        return;
+      }
+      if (newPin === currentPin) {
+        setErr('El nuevo PIN debe ser diferente al actual.');
+        elNuevo.focus();
+        return;
+      }
+
+      setErr('');
+      btnSave.disabled = true;
+      btnSave.textContent = 'Guardando...';
+      try {
+        const res = await syncManager.changePin(currentPin, newPin);
+        if (!res.ok) {
+          setErr(res.error || 'No se pudo cambiar el PIN.');
+          btnSave.disabled = false;
+          btnSave.innerHTML = `${icon('check')} Guardar nuevo PIN`;
+          return;
+        }
+        closeModal();
+        showToast('¡PIN actualizado correctamente!');
+      } catch (_) {
+        setErr('Necesitas conexión a internet para cambiar tu PIN.');
+        btnSave.disabled = false;
+        btnSave.innerHTML = `${icon('check')} Guardar nuevo PIN`;
+      }
+    };
+
+    btnSave.addEventListener('click', submitPinChange);
+    document.getElementById('change-pin-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitPinChange();
+    });
+    setTimeout(() => elActual.focus(), 40);
+  }
+
   // ---------- Bootstrap ----------
   document.addEventListener('DOMContentLoaded', async () => {
     document.querySelectorAll('.nav-tab').forEach(btn => {
@@ -2477,6 +2597,11 @@
         closeModal();
       }
     });
+
+    const changePinBtn = document.getElementById('btn-change-pin');
+    if (changePinBtn) {
+      changePinBtn.addEventListener('click', openChangePinModal);
+    }
 
     const logoutBtn = document.getElementById('btn-logout');
     if (logoutBtn) {

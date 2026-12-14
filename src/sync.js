@@ -374,6 +374,33 @@
       setPending(false);
     }
 
+    async function changePin(currentPin, newPin) {
+      const res = await fetchImpl('/api/auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'change_pin', currentPin, newPin })
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (_) {}
+      if (res.status === 401 && data.code === 'AUTH_REQUIRED') {
+        saveCachedAuthUser(null);
+        saveBackendSha(null);
+        if (onAuthRequired) onAuthRequired();
+        return { ok: false, error: data.error || 'Tu sesión venció. Ingresa de nuevo.' };
+      }
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || 'No se pudo cambiar el PIN. Verifica e intenta de nuevo.' };
+      }
+      if (data.user) {
+        saveCachedAuthUser(data.user);
+        if (onBackendUserSync) onBackendUserSync(data.user);
+      }
+      return { ok: true, user: data.user };
+    }
+
     async function fetchRemoteGithub(cfg) {
       const url = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${cfg.path}?ref=${encodeURIComponent(cfg.branch)}&t=${Date.now()}`;
       const res = await fetchImpl(url, {
@@ -649,6 +676,7 @@
       detectBackendAuth,
       loginWithCedulaPin,
       logoutBackend,
+      changePin,
       schedulePush,
       runPushNow,
       pullOrReconcileOnStart,
