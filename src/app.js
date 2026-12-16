@@ -1020,7 +1020,11 @@
               </tr>
             </thead>
             <tbody>
-              ${recentMovements.map(m => {
+              ${recentMovements.length === 0 ? `
+                <tr>
+                  <td colspan="6" style="text-align:center;color:var(--ink-secondary);padding:20px;">Aún no hay cambios de inventario ni precios registrados.</td>
+                </tr>
+              ` : recentMovements.map(m => {
                 const it = derived.itemMap.get(m.id_articulo);
                 return `
                   <tr>
