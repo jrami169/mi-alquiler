@@ -1699,74 +1699,7 @@ a:focus-visible {
       prestamos: [],
       detalle_prestamos: [],
       pagos_abonos: [],
-      movimientos_inventario: [
-        {
-          id_movimiento: 'MOV-001',
-          id_articulo: 'ART-001',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 37,
-          precio_anterior: 0,
-          precio_nuevo: 1000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-002',
-          id_articulo: 'ART-002',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 29,
-          precio_anterior: 0,
-          precio_nuevo: 1000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-003',
-          id_articulo: 'ART-003',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 3,
-          precio_anterior: 0,
-          precio_nuevo: 18000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-004',
-          id_articulo: 'ART-004',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 2,
-          precio_anterior: 0,
-          precio_nuevo: 18000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-005',
-          id_articulo: 'ART-005',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 2,
-          precio_anterior: 0,
-          precio_nuevo: 10000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-006',
-          id_articulo: 'ART-006',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 2,
-          precio_anterior: 0,
-          precio_nuevo: 30000,
-          motivo: 'Carga inicial de inventario'
-        }
-      ]
+      movimientos_inventario: []
     };
   }
 
@@ -2378,7 +2311,7 @@ a:focus-visible {
       prestamos: Array.isArray(src.prestamos) ? src.prestamos : [],
       detalle_prestamos: Array.isArray(src.detalle_prestamos) ? src.detalle_prestamos : [],
       pagos_abonos: Array.isArray(src.pagos_abonos) ? src.pagos_abonos : [],
-      movimientos_inventario: Array.isArray(src.movimientos_inventario) && src.movimientos_inventario.length > 0
+      movimientos_inventario: Array.isArray(src.movimientos_inventario)
         ? src.movimientos_inventario
         : base.movimientos_inventario,
       eliminados: normalizeEliminados(src.eliminados),
@@ -4033,7 +3966,11 @@ a:focus-visible {
               </tr>
             </thead>
             <tbody>
-              ${recentMovements.map(m => {
+              ${recentMovements.length === 0 ? `
+                <tr>
+                  <td colspan="6" style="text-align:center;color:var(--ink-secondary);padding:20px;">Aún no hay cambios de inventario ni precios registrados.</td>
+                </tr>
+              ` : recentMovements.map(m => {
                 const it = derived.itemMap.get(m.id_articulo);
                 return `
                   <tr>

@@ -86,74 +86,7 @@
       prestamos: [],
       detalle_prestamos: [],
       pagos_abonos: [],
-      movimientos_inventario: [
-        {
-          id_movimiento: 'MOV-001',
-          id_articulo: 'ART-001',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 37,
-          precio_anterior: 0,
-          precio_nuevo: 1000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-002',
-          id_articulo: 'ART-002',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 29,
-          precio_anterior: 0,
-          precio_nuevo: 1000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-003',
-          id_articulo: 'ART-003',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 3,
-          precio_anterior: 0,
-          precio_nuevo: 18000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-004',
-          id_articulo: 'ART-004',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 2,
-          precio_anterior: 0,
-          precio_nuevo: 18000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-005',
-          id_articulo: 'ART-005',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 2,
-          precio_anterior: 0,
-          precio_nuevo: 10000,
-          motivo: 'Carga inicial de inventario'
-        },
-        {
-          id_movimiento: 'MOV-006',
-          id_articulo: 'ART-006',
-          fecha: today,
-          tipo_movimiento: 'Inventario inicial',
-          cantidad_anterior: 0,
-          cantidad_nueva: 2,
-          precio_anterior: 0,
-          precio_nuevo: 30000,
-          motivo: 'Carga inicial de inventario'
-        }
-      ]
+      movimientos_inventario: []
     };
   }
 

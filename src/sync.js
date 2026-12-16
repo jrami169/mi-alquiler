@@ -69,7 +69,7 @@
       prestamos: Array.isArray(src.prestamos) ? src.prestamos : [],
       detalle_prestamos: Array.isArray(src.detalle_prestamos) ? src.detalle_prestamos : [],
       pagos_abonos: Array.isArray(src.pagos_abonos) ? src.pagos_abonos : [],
-      movimientos_inventario: Array.isArray(src.movimientos_inventario) && src.movimientos_inventario.length > 0
+      movimientos_inventario: Array.isArray(src.movimientos_inventario)
         ? src.movimientos_inventario
         : base.movimientos_inventario,
       eliminados: normalizeEliminados(src.eliminados),
