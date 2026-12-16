@@ -16,7 +16,7 @@ JSON_BACKUP = os.path.join(REL_DIR, "respaldo_interno.json")
 TABLES = {
     "clientes": ["id_cliente", "nombre_completo", "telefono", "direccion", "tipo_vivienda", "torre", "numero_apartamento", "numero_casa", "notas", "fecha_registro", "activo"],
     "inventario": ["id_articulo", "nombre_articulo", "categoria", "cantidad_total", "valor_unitario", "activo", "ultima_actualizacion", "notas"],
-    "prestamos": ["id_prestamo", "id_cliente", "fecha_prestamo", "fecha_devolucion", "devuelto", "fecha_devolucion_real", "tuvo_transporte", "costo_transporte", "estado_pago", "monto_pagado", "observaciones"],
+    "prestamos": ["id_prestamo", "id_cliente", "fecha_prestamo", "fecha_devolucion", "dias_fechas", "dias_cobrados", "devuelto", "fecha_devolucion_real", "tuvo_transporte", "costo_transporte", "total_manual", "estado_pago", "monto_pagado", "observaciones"],
     "detalle_prestamos": ["id_detalle", "id_prestamo", "id_articulo", "cantidad", "valor_unitario_aplicado"],
     "pagos_abonos": ["id_pago", "id_prestamo", "id_cliente", "fecha_pago", "monto", "tipo_pago", "metodo_pago", "nota"],
     "movimientos_inventario": ["id_movimiento", "id_articulo", "fecha", "tipo_movimiento", "cantidad_anterior", "cantidad_nueva", "precio_anterior", "precio_nuevo", "motivo"]

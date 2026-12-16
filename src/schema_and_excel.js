@@ -198,21 +198,80 @@
     });
   }
 
+  function parseIsoDateUtcMs(dateStr) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+    if (!m) return null;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+    return dt.getTime();
+  }
+
+  function countCalendarDaysInclusive(startStr, endStr) {
+    const ms1 = parseIsoDateUtcMs(startStr);
+    const ms2 = parseIsoDateUtcMs(endStr);
+    if (ms1 === null || ms2 === null) return 1;
+    const diff = Math.round((ms2 - ms1) / 86400000);
+    return diff >= 0 ? diff + 1 : 1;
+  }
+
+  function getLoanPricingBreakdown(loan, dailySubtotal) {
+    const diasFechas = Number(loan && loan.dias_fechas) > 0
+      ? Math.round(Number(loan.dias_fechas))
+      : countCalendarDaysInclusive(loan && loan.fecha_prestamo, loan && loan.fecha_devolucion);
+    const hasExplicitDias = loan && loan.dias_cobrados !== undefined && loan.dias_cobrados !== null && loan.dias_cobrados !== '';
+    const diasCobrados = hasExplicitDias ? Math.max(1, Math.round(Number(loan.dias_cobrados) || 1)) : 1;
+    const subtotalDia = Number(dailySubtotal) || 0;
+    const subtotal = subtotalDia * diasCobrados;
+    const transporte = loan && loan.tuvo_transporte === 'Sí' ? (Number(loan.costo_transporte) || 0) : 0;
+    const totalSugerido = subtotal + transporte;
+    const hasTotalManual = loan
+      && loan.total_manual !== undefined
+      && loan.total_manual !== null
+      && loan.total_manual !== ''
+      && Number.isFinite(Number(loan.total_manual));
+    const totalManual = hasTotalManual ? Math.max(0, Number(loan.total_manual)) : null;
+    const total = totalManual !== null ? totalManual : totalSugerido;
+    return {
+      diasFechas,
+      diasCobrados,
+      subtotalDia,
+      subtotal,
+      transporte,
+      totalSugerido,
+      totalManual,
+      total
+    };
+  }
+
   function computeDerivedMaps(db) {
     const clientMap = new Map(db.clientes.map(c => [c.id_cliente, c]));
     const itemMap = new Map(db.inventario.map(i => [i.id_articulo, i]));
     const loanMap = new Map(db.prestamos.map(p => [p.id_prestamo, p]));
 
     const itemLoaned = new Map();
-    const loanSubtotal = new Map();
+    const loanDailySubtotal = new Map();
     for (const d of db.detalle_prestamos) {
       const qty = Number(d.cantidad) || 0;
       const unit = Number(d.valor_unitario_aplicado) || 0;
-      loanSubtotal.set(d.id_prestamo, (loanSubtotal.get(d.id_prestamo) || 0) + qty * unit);
+      loanDailySubtotal.set(d.id_prestamo, (loanDailySubtotal.get(d.id_prestamo) || 0) + qty * unit);
       const loan = loanMap.get(d.id_prestamo);
       if (loan && loan.devuelto !== 'Sí') {
         itemLoaned.set(d.id_articulo, (itemLoaned.get(d.id_articulo) || 0) + qty);
       }
+    }
+
+    const loanPricing = new Map();
+    const loanSubtotal = new Map();
+    const loanTotal = new Map();
+    for (const p of db.prestamos) {
+      const daily = loanDailySubtotal.get(p.id_prestamo) || 0;
+      const pricing = getLoanPricingBreakdown(p, daily);
+      loanPricing.set(p.id_prestamo, pricing);
+      loanSubtotal.set(p.id_prestamo, pricing.subtotal);
+      loanTotal.set(p.id_prestamo, pricing.total);
     }
 
     const loanPaid = new Map();
@@ -220,7 +279,7 @@
       loanPaid.set(pag.id_prestamo, (loanPaid.get(pag.id_prestamo) || 0) + (Number(pag.monto) || 0));
     }
 
-    return { clientMap, itemMap, loanMap, itemLoaned, loanSubtotal, loanPaid };
+    return { clientMap, itemMap, loanMap, itemLoaned, loanDailySubtotal, loanSubtotal, loanTotal, loanPricing, loanPaid };
   }
 
   async function buildExcelWorkbook(ExcelJS, db) {
@@ -230,7 +289,7 @@
     wb.modified = new Date();
     wb.calcProperties.fullCalcOnLoad = true;
 
-    const { clientMap, itemMap, loanMap, itemLoaned, loanSubtotal, loanPaid } = computeDerivedMaps(db);
+    const { clientMap, itemMap, loanMap, itemLoaned, loanTotal, loanPricing, loanPaid } = computeDerivedMaps(db);
 
     // 1. RESUMEN
     const wsResumen = wb.addWorksheet('Resumen', { views: [{ showGridLines: true }] });
@@ -255,7 +314,7 @@
     const totalUnidades = db.inventario.reduce((s, i) => s + (Number(i.cantidad_total) || 0), 0);
     const totalPrestadas = db.inventario.reduce((s, i) => s + (itemLoaned.get(i.id_articulo) || 0), 0);
     const prestamosActivos = db.prestamos.filter(p => p.devuelto !== 'Sí').length;
-    const totalFacturado = db.prestamos.reduce((s, p) => s + (loanSubtotal.get(p.id_prestamo) || 0) + (Number(p.costo_transporte) || 0), 0);
+    const totalFacturado = db.prestamos.reduce((s, p) => s + (loanTotal.get(p.id_prestamo) || 0), 0);
     const totalRecaudado = db.prestamos.reduce((s, p) => {
       const paid = loanPaid.has(p.id_prestamo) ? loanPaid.get(p.id_prestamo) : (Number(p.monto_pagado) || 0);
       return s + paid;
@@ -269,7 +328,7 @@
       ['Unidades prestadas actualmente', { formula: 'SUM(Inventario!F2:F1000)', result: totalPrestadas }, 'En préstamos sin devolver', false],
       ['Unidades disponibles hoy', { formula: 'SUM(Inventario!G2:G1000)', result: totalUnidades - totalPrestadas }, 'Listas para alquilar', false],
       ['Préstamos sin devolver', { formula: 'COUNTIF(Prestamos!F2:F10000,"No")', result: prestamosActivos }, 'Alquileres activos afuera', false],
-      ['Total facturado histórico', { formula: 'SUM(Prestamos!K2:K10000)', result: totalFacturado }, 'Artículos + transporte', true],
+      ['Total facturado histórico', { formula: 'SUM(Prestamos!K2:K10000)', result: totalFacturado }, 'Artículos por días + transporte / ajustes', true],
       ['Total recaudado (pagos/abonos)', { formula: 'SUM(Prestamos!M2:M10000)', result: totalRecaudado }, 'Dinero recibido', true],
       ['Saldo pendiente por cobrar', { formula: 'SUM(Prestamos!N2:N10000)', result: totalPorCobrar }, 'Dinero pendiente de clientes', true]
     ];
@@ -300,8 +359,7 @@
       const rNum = idx + 2;
       const cLoans = db.prestamos.filter(p => p.id_cliente === c.id_cliente);
       const cBalance = cLoans.reduce((s, p) => {
-        const sub = loanSubtotal.get(p.id_prestamo) || 0;
-        const tot = sub + (Number(p.costo_transporte) || 0);
+        const tot = loanTotal.get(p.id_prestamo) || 0;
         const paid = loanPaid.has(p.id_prestamo) ? loanPaid.get(p.id_prestamo) : (Number(p.monto_pagado) || 0);
         return s + Math.max(0, tot - paid);
       }, 0);
@@ -374,17 +432,19 @@
       { header: 'estado_pago', key: 'estado_pago', width: 14 },
       { header: 'monto_pagado', key: 'monto_pagado', width: 16 },
       { header: 'saldo_pendiente', key: 'saldo_pendiente', width: 16 },
-      { header: 'observaciones', key: 'observaciones', width: 30 }
+      { header: 'observaciones', key: 'observaciones', width: 30 },
+      { header: 'dias_fechas', key: 'dias_fechas', width: 13 },
+      { header: 'dias_cobrados', key: 'dias_cobrados', width: 14 },
+      { header: 'subtotal_por_dia', key: 'subtotal_por_dia', width: 17 },
+      { header: 'total_manual', key: 'total_manual', width: 16 }
     ];
     styleHeaderRow(wsPrestamos.getRow(1));
     db.prestamos.forEach((p, idx) => {
       const rNum = idx + 2;
       const client = clientMap.get(p.id_cliente);
-      const sub = loanSubtotal.get(p.id_prestamo) || 0;
-      const transp = p.tuvo_transporte === 'Sí' ? (Number(p.costo_transporte) || 0) : 0;
-      const tot = sub + transp;
+      const pricing = loanPricing.get(p.id_prestamo) || getLoanPricingBreakdown(p, 0);
       const paid = loanPaid.has(p.id_prestamo) ? loanPaid.get(p.id_prestamo) : (Number(p.monto_pagado) || 0);
-      const bal = Math.max(0, tot - paid);
+      const bal = Math.max(0, pricing.total - paid);
       const hasPaymentsRows = db.pagos_abonos.some(pa => pa.id_prestamo === p.id_prestamo);
       const row = wsPrestamos.addRow([
         p.id_prestamo,
@@ -395,15 +455,19 @@
         p.devuelto || 'No',
         p.fecha_devolucion_real || '',
         p.tuvo_transporte || 'No',
-        transp,
-        { formula: `SUMIF(Detalle_Prestamos!B:B,A${rNum},Detalle_Prestamos!G:G)`, result: sub },
-        { formula: `J${rNum}+I${rNum}`, result: tot },
-        p.estado_pago || (bal === 0 && tot > 0 ? 'Pagado' : (paid > 0 ? 'Abonado' : 'Pendiente')),
+        pricing.transporte,
+        { formula: `R${rNum}*Q${rNum}`, result: pricing.subtotal },
+        { formula: `IF(ISNUMBER(S${rNum}),S${rNum},J${rNum}+I${rNum})`, result: pricing.total },
+        p.estado_pago || (bal === 0 && (pricing.total > 0 || p.estado_pago === 'Pagado') ? 'Pagado' : (paid > 0 ? 'Abonado' : 'Pendiente')),
         hasPaymentsRows ? { formula: `SUMIF(Pagos_Abonos!B:B,A${rNum},Pagos_Abonos!E:E)`, result: paid } : paid,
         { formula: `MAX(0,K${rNum}-M${rNum})`, result: bal },
-        p.observaciones || ''
+        p.observaciones || '',
+        pricing.diasFechas,
+        pricing.diasCobrados,
+        { formula: `SUMIF(Detalle_Prestamos!B:B,A${rNum},Detalle_Prestamos!G:G)`, result: pricing.subtotalDia },
+        pricing.totalManual !== null ? pricing.totalManual : null
       ]);
-      styleDataRow(row, idx + 1, [9, 10, 11, 13, 14], [1, 2, 4, 5, 6, 7, 8, 12], []);
+      styleDataRow(row, idx + 1, [9, 10, 11, 13, 14, 18, 19], [1, 2, 4, 5, 6, 7, 8, 12], [16, 17]);
     });
 
     // 5. DETALLE_PRESTAMOS
@@ -609,19 +673,37 @@
         }))
       : [];
 
-    const prestamos = sheetToObjects(wsPrestamos).filter(r => r.id_prestamo).map((r, i) => ({
-      id_prestamo: String(r.id_prestamo || `PRE-${String(i + 1).padStart(3, '0')}`),
-      id_cliente: String(r.id_cliente || ''),
-      fecha_prestamo: String(r.fecha_prestamo || getLocalDateStr()),
-      fecha_devolucion: String(r.fecha_devolucion || ''),
-      devuelto: String(r.devuelto || 'No') === 'Sí' ? 'Sí' : 'No',
-      fecha_devolucion_real: String(r.fecha_devolucion_real || ''),
-      tuvo_transporte: String(r.tuvo_transporte || 'No') === 'Sí' ? 'Sí' : 'No',
-      costo_transporte: Number(r.costo_transporte) || 0,
-      estado_pago: String(r.estado_pago || 'Pendiente'),
-      monto_pagado: Number(r.monto_pagado) || 0,
-      observaciones: String(r.observaciones || '')
-    }));
+    const prestamos = sheetToObjects(wsPrestamos).filter(r => r.id_prestamo).map((r, i) => {
+      const fechaPrestamo = String(r.fecha_prestamo || getLocalDateStr());
+      const fechaDevolucion = String(r.fecha_devolucion || '');
+      const rawDiasFechas = Number(r.dias_fechas);
+      const rawDiasCobrados = r.dias_cobrados !== '' && r.dias_cobrados !== undefined && r.dias_cobrados !== null
+        ? Number(r.dias_cobrados)
+        : NaN;
+      const rawTotalManual = r.total_manual !== '' && r.total_manual !== undefined && r.total_manual !== null
+        ? Number(r.total_manual)
+        : NaN;
+      return {
+        id_prestamo: String(r.id_prestamo || `PRE-${String(i + 1).padStart(3, '0')}`),
+        id_cliente: String(r.id_cliente || ''),
+        fecha_prestamo: fechaPrestamo,
+        fecha_devolucion: fechaDevolucion,
+        dias_fechas: Number.isFinite(rawDiasFechas) && rawDiasFechas > 0
+          ? Math.round(rawDiasFechas)
+          : countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion),
+        dias_cobrados: Number.isFinite(rawDiasCobrados) && rawDiasCobrados > 0
+          ? Math.round(rawDiasCobrados)
+          : 1,
+        devuelto: String(r.devuelto || 'No') === 'Sí' ? 'Sí' : 'No',
+        fecha_devolucion_real: String(r.fecha_devolucion_real || ''),
+        tuvo_transporte: String(r.tuvo_transporte || 'No') === 'Sí' ? 'Sí' : 'No',
+        costo_transporte: Number(r.costo_transporte) || 0,
+        total_manual: Number.isFinite(rawTotalManual) ? Math.max(0, rawTotalManual) : null,
+        estado_pago: String(r.estado_pago || 'Pendiente'),
+        monto_pagado: Number(r.monto_pagado) || 0,
+        observaciones: String(r.observaciones || '')
+      };
+    });
 
     // Reconcile if Prestamos has monto_pagado without Pagos_Abonos rows
     for (const p of prestamos) {
@@ -682,6 +764,8 @@
 
   globalScope.MiAlquilerExcel = {
     getLocalDateStr,
+    countCalendarDaysInclusive,
+    getLoanPricingBreakdown,
     getInitialDatabase,
     buildExcelWorkbook,
     parseExcelBuffer,

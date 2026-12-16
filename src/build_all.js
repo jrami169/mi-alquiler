@@ -216,7 +216,7 @@ ${safeScript(appJs)}
     initDb.inventario
   ));
   fs.writeFileSync(path.join(dbSubdir, 'prestamos.csv'), toCsv(
-    ['id_prestamo', 'id_cliente', 'fecha_prestamo', 'fecha_devolucion', 'devuelto', 'fecha_devolucion_real', 'tuvo_transporte', 'costo_transporte', 'estado_pago', 'monto_pagado', 'observaciones'],
+    ['id_prestamo', 'id_cliente', 'fecha_prestamo', 'fecha_devolucion', 'dias_fechas', 'dias_cobrados', 'devuelto', 'fecha_devolucion_real', 'tuvo_transporte', 'costo_transporte', 'total_manual', 'estado_pago', 'monto_pagado', 'observaciones'],
     initDb.prestamos
   ));
   fs.writeFileSync(path.join(dbSubdir, 'detalle_prestamos.csv'), toCsv(
@@ -277,7 +277,7 @@ Tablero ejecutivo con fórmulas dinámicas (\`COUNTA\`, \`SUM\`, \`COUNTIF\`) so
 | \`nombre_articulo\` | Texto | Nombre del artículo |
 | \`categoria\` | Texto | \`Sillas\`, \`Mesas\`, \`Mantelería\`, \`Dispensadores\`, etc. |
 | \`cantidad_total\` | Entero | Cantidad total propia |
-| \`valor_unitario\` | Moneda COP | Costo actual por unidad |
+| \`valor_unitario\` | Moneda COP | Costo actual por unidad por día |
 | \`unidades_prestadas\` | Fórmula | \`=SUMIFS(Detalle_Prestamos!E:E, Detalle_Prestamos!C:C, A{fila}, Detalle_Prestamos!H:H, "No")\` |
 | \`unidades_disponibles\` | Fórmula | \`=D{fila}-F{fila}\` |
 | \`activo\` | Texto | \`Sí\` / \`No\` |
@@ -304,12 +304,16 @@ Tablero ejecutivo con fórmulas dinámicas (\`COUNTA\`, \`SUM\`, \`COUNTIF\`) so
 | \`fecha_devolucion_real\` | Fecha | Fecha en que entregó |
 | \`tuvo_transporte\` | Texto | \`No\` o \`Sí\` |
 | \`costo_transporte\` | Moneda COP | Cargo editable de transporte |
-| \`subtotal_articulos\` | Fórmula | \`=SUMIF(Detalle_Prestamos!B:B, A{fila}, Detalle_Prestamos!G:G)\` |
-| \`total_alquiler\` | Fórmula | \`=J{fila}+I{fila}\` |
+| \`subtotal_articulos\` | Fórmula | \`=R{fila}*Q{fila}\` (subtotal por día × días cobrados) |
+| \`total_alquiler\` | Fórmula | \`=IF(ISNUMBER(S{fila}), S{fila}, J{fila}+I{fila})\` |
 | \`estado_pago\` | Texto | \`Pendiente\`, \`Abonado\` o \`Pagado\` |
 | \`monto_pagado\` | Fórmula/Num | \`=SUMIF(Pagos_Abonos!B:B, A{fila}, Pagos_Abonos!E:E)\` |
 | \`saldo_pendiente\` | Fórmula | \`=MAX(0, K{fila}-M{fila})\` |
 | \`observaciones\` | Texto | Notas del evento |
+| \`dias_fechas\` | Entero | Días calendario inclusive entre fecha préstamo y devolución |
+| \`dias_cobrados\` | Entero | Cantidad de días seleccionados para cobrar |
+| \`subtotal_por_dia\` | Fórmula | \`=SUMIF(Detalle_Prestamos!B:B, A{fila}, Detalle_Prestamos!G:G)\` |
+| \`total_manual\` | Moneda COP | Valor total editado manualmente (opcional; vacío si usa cálculo automático) |
 
 ### 5. \`Detalle_Prestamos\`
 | Columna | Tipo | Relación / Cálculo |
@@ -319,7 +323,7 @@ Tablero ejecutivo con fórmulas dinámicas (\`COUNTA\`, \`SUM\`, \`COUNTIF\`) so
 | \`id_articulo\` | Texto | **FK -> Inventario.id_articulo** |
 | \`nombre_articulo\` | Fórmula | \`=IFERROR(INDEX(Inventario!B:B, MATCH(C{fila}, Inventario!A:A, 0)), "")\` |
 | \`cantidad\` | Entero | Unidades prestadas |
-| \`valor_unitario_aplicado\` | Moneda COP | Precio unitario al momento del préstamo |
+| \`valor_unitario_aplicado\` | Moneda COP | Precio unitario por día al momento del préstamo |
 | \`subtotal\` | Fórmula | \`=E{fila}*F{fila}\` |
 | \`prestamo_devuelto\` | Fórmula | \`=IFERROR(INDEX(Prestamos!F:F, MATCH(B{fila}, Prestamos!A:A, 0)), "No")\` |
 
@@ -380,7 +384,7 @@ JSON_BACKUP = os.path.join(REL_DIR, "respaldo_interno.json")
 TABLES = {
     "clientes": ["id_cliente", "nombre_completo", "telefono", "direccion", "tipo_vivienda", "torre", "numero_apartamento", "numero_casa", "notas", "fecha_registro", "activo"],
     "inventario": ["id_articulo", "nombre_articulo", "categoria", "cantidad_total", "valor_unitario", "activo", "ultima_actualizacion", "notas"],
-    "prestamos": ["id_prestamo", "id_cliente", "fecha_prestamo", "fecha_devolucion", "devuelto", "fecha_devolucion_real", "tuvo_transporte", "costo_transporte", "estado_pago", "monto_pagado", "observaciones"],
+    "prestamos": ["id_prestamo", "id_cliente", "fecha_prestamo", "fecha_devolucion", "dias_fechas", "dias_cobrados", "devuelto", "fecha_devolucion_real", "tuvo_transporte", "costo_transporte", "total_manual", "estado_pago", "monto_pagado", "observaciones"],
     "detalle_prestamos": ["id_detalle", "id_prestamo", "id_articulo", "cantidad", "valor_unitario_aplicado"],
     "pagos_abonos": ["id_pago", "id_prestamo", "id_cliente", "fecha_pago", "monto", "tipo_pago", "metodo_pago", "nota"],
     "movimientos_inventario": ["id_movimiento", "id_articulo", "fecha", "tipo_movimiento", "cantidad_anterior", "cantidad_nueva", "precio_anterior", "precio_nuevo", "motivo"]

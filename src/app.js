@@ -1,6 +1,12 @@
 (function () {
   const STORAGE_KEY = 'mi_alquiler_db_v1';
-  const { getLocalDateStr, getInitialDatabase, computeDerivedMaps } = window.MiAlquilerExcel;
+  const {
+    getLocalDateStr,
+    countCalendarDaysInclusive,
+    getLoanPricingBreakdown,
+    getInitialDatabase,
+    computeDerivedMaps
+  } = window.MiAlquilerExcel;
   const { normalizeDb, recordDeletion, createSyncManager } = window.MiAlquilerSync;
 
   let serverSyncAvailable = false;
@@ -301,13 +307,41 @@
       const unit = Number(d.valor_unitario_aplicado) || 0;
       return {
         ...d,
+        categoria: item ? item.categoria : '',
         nombre_articulo: item ? item.nombre_articulo : d.id_articulo,
         subtotal: qty * unit
       };
     });
-    const subtotal = lines.reduce((s, l) => s + l.subtotal, 0);
-    const transporte = loan.tuvo_transporte === 'Sí' ? (Number(loan.costo_transporte) || 0) : 0;
-    const total = subtotal + transporte;
+
+    const displayLines = [];
+    const chairBuckets = new Map();
+    for (const l of lines) {
+      if (l.categoria === 'Sillas') {
+        const key = String(l.valor_unitario_aplicado);
+        if (!chairBuckets.has(key)) {
+          const bucket = {
+            id_articulo: 'GRP-SILLAS',
+            nombre_articulo: 'Sillas',
+            categoria: 'Sillas',
+            cantidad: 0,
+            valor_unitario_aplicado: l.valor_unitario_aplicado,
+            subtotal: 0
+          };
+          chairBuckets.set(key, bucket);
+          displayLines.push(bucket);
+        }
+        const b = chairBuckets.get(key);
+        b.cantidad += l.cantidad;
+        b.subtotal += l.subtotal;
+      } else {
+        displayLines.push(l);
+      }
+    }
+
+    const subtotalDia = lines.reduce((s, l) => s + l.subtotal, 0);
+    const pricing = getLoanPricingBreakdown(loan, subtotalDia);
+    const { diasFechas, diasCobrados, subtotal, transporte, totalSugerido, totalManual, total } = pricing;
+
     const payments = db.pagos_abonos.filter(p => p.id_prestamo === loan.id_prestamo);
     const pagado = payments.length > 0
       ? payments.reduce((s, p) => s + (Number(p.monto) || 0), 0)
@@ -321,7 +355,24 @@
     } else if (pagado > 0) {
       estadoPago = 'Abonado';
     }
-    return { loan, client, lines, subtotal, transporte, total, payments, pagado, saldo, estadoPago };
+    return {
+      loan,
+      client,
+      lines,
+      displayLines,
+      diasFechas,
+      diasCobrados,
+      subtotalDia,
+      subtotal,
+      transporte,
+      totalSugerido,
+      totalManual,
+      total,
+      payments,
+      pagado,
+      saldo,
+      estadoPago
+    };
   }
 
   function getItemLoanedQty(itemId, excludeLoanId = null) {
@@ -528,7 +579,21 @@
 
   // ---------- LOAN CARD RENDERER ----------
   function renderLoanCardHtml(info, today) {
-    const { loan, client, lines, transporte, total, pagado, saldo, estadoPago } = info;
+    const {
+      loan,
+      client,
+      displayLines,
+      diasFechas,
+      diasCobrados,
+      subtotal,
+      transporte,
+      totalSugerido,
+      totalManual,
+      total,
+      pagado,
+      saldo,
+      estadoPago
+    } = info;
     const isReturned = loan.devuelto === 'Sí';
     const isOverdue = !isReturned && loan.fecha_devolucion && loan.fecha_devolucion < today;
     const isDueToday = !isReturned && loan.fecha_devolucion === today;
@@ -561,6 +626,7 @@
           : `${icon('house', 'icon-sm')} Casa`)
       : '';
     const addrText = client ? formatAddressFull(client) : '';
+    const showDaysBreakdown = diasCobrados > 1 || diasFechas > 1;
 
     return `
       <article class="entity-card ${isOverdue ? 'overdue' : ''}">
@@ -590,16 +656,28 @@
 
         <div class="grouped-well">
           <ul class="items-list">
-            ${lines.map(l => `
+            ${displayLines.map(l => `
               <li>
-                <span>${l.cantidad} × ${escapeHtml(l.nombre_articulo)} <span style="color:var(--ink-tertiary);font-size:14.5px;">(${formatCOP(l.valor_unitario_aplicado)} c/u)</span></span>
-                <span class="tabular" style="font-weight:700;">${formatCOP(l.subtotal)}</span>
+                <span>${l.cantidad} × ${escapeHtml(l.nombre_articulo)} <span style="color:var(--ink-tertiary);font-size:14.5px;">(${formatCOP(l.valor_unitario_aplicado)} c/u${showDaysBreakdown ? ' · día' : ''})</span></span>
+                <span class="tabular" style="font-weight:700;">${formatCOP(l.subtotal)}${showDaysBreakdown ? '<span style="color:var(--ink-tertiary);font-size:13.5px;font-weight:500;"> / día</span>' : ''}</span>
               </li>
             `).join('')}
+            ${showDaysBreakdown ? `
+              <li>
+                <span class="meta-item">${icon('calendar', 'icon-sm')} Alquiler × ${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}${diasCobrados !== diasFechas ? ` <span style="color:var(--ink-tertiary);font-size:14px;">(de ${diasFechas} días)</span>` : ''}</span>
+                <span class="tabular" style="font-weight:700;">${formatCOP(subtotal)}</span>
+              </li>
+            ` : ''}
             ${loan.tuvo_transporte === 'Sí' ? `
               <li>
                 <span class="meta-item">${icon('truck', 'icon-sm')} Transporte / domicilio</span>
                 <span class="tabular" style="font-weight:700;">${formatCOP(transporte)}</span>
+              </li>
+            ` : ''}
+            ${totalManual !== null && totalManual !== totalSugerido ? `
+              <li>
+                <span class="meta-item" style="color:var(--apple-blue);">${icon('edit', 'icon-sm')} Total ajustado manualmente <span style="color:var(--ink-tertiary);font-size:14px;">(sugerido ${formatCOP(totalSugerido)})</span></span>
+                <span class="tabular" style="font-weight:700;color:var(--apple-blue);">${formatCOP(total)}</span>
               </li>
             ` : ''}
           </ul>
@@ -660,6 +738,7 @@
           info.client?.torre,
           info.client?.numero_apartamento,
           info.client?.numero_casa,
+          info.displayLines.map(l => l.nombre_articulo).join(' '),
           info.lines.map(l => l.nombre_articulo).join(' ')
         ].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
@@ -1247,11 +1326,11 @@
           ${cLoans.map(info => `
             <div class="grouped-well">
               <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
-                <strong>${formatDateEs(info.loan.fecha_prestamo)}</strong>
+                <strong>${formatDateEs(info.loan.fecha_prestamo)}${info.diasCobrados > 1 ? ` · ${info.diasCobrados} días` : ''}</strong>
                 <span>${info.loan.devuelto === 'Sí' ? 'Devuelto' : 'Sin devolver'} · ${info.estadoPago}</span>
               </div>
               <div style="font-size:15.5px;color:var(--ink-secondary);">
-                ${info.lines.map(l => `${l.cantidad}× ${escapeHtml(l.nombre_articulo)}`).join(', ')}
+                ${info.displayLines.map(l => `${l.cantidad}× ${escapeHtml(l.nombre_articulo)}`).join(', ')}
                 ${info.loan.tuvo_transporte === 'Sí' ? ` + Transporte (${formatCOP(info.transporte)})` : ''}
               </div>
               <div style="margin-top:6px;font-weight:700;">
@@ -1308,22 +1387,85 @@
     const derived = computeDerivedMaps(db);
     const existingComputed = existingLoan ? getLoanComputed(existingLoan, derived) : null;
     const today = getLocalDateStr();
+    const excludeLoanId = existingLoan ? existingLoan.id_prestamo : null;
 
     let selectedClientId = existingLoan ? existingLoan.id_cliente : (preselectedClientId || (db.clientes[0]?.id_cliente || ''));
     let showInlineClient = db.clientes.length === 0;
     let inlineClientTipo = 'Casa';
 
+    const chairItems = db.inventario.filter(i => i.categoria === 'Sillas');
+    const activeChairItems = chairItems.filter(i => i.activo !== 'No');
+    const effectiveChairItems = activeChairItems.length > 0 ? activeChairItems : chairItems;
+    const existingChairLines = existingComputed ? existingComputed.lines.filter(l => l.categoria === 'Sillas') : [];
+    const existingChairQty = existingChairLines.reduce((s, l) => s + (Number(l.cantidad) || 0), 0);
+    const chairCatalogPrice = Number((effectiveChairItems[0] || chairItems[0])?.valor_unitario) || 0;
+    const chairUnitPrice = existingChairQty > 0
+      ? Math.round(existingChairLines.reduce((s, l) => s + l.subtotal, 0) / existingChairQty)
+      : chairCatalogPrice;
+
+    const catalogEntries = [];
     const itemSelection = {};
+    let chairsEntryAdded = false;
+
     for (const item of db.inventario) {
-      const existingLine = existingComputed?.lines.find(l => l.id_articulo === item.id_articulo);
-      itemSelection[item.id_articulo] = {
-        qty: existingLine ? Number(existingLine.cantidad) : 0,
-        unitPrice: existingLine ? Number(existingLine.valor_unitario_aplicado) : Number(item.valor_unitario)
-      };
+      if (item.categoria === 'Sillas') {
+        if (!chairsEntryAdded && (activeChairItems.length > 0 || existingChairQty > 0)) {
+          chairsEntryAdded = true;
+          catalogEntries.push({
+            key: 'GRP-SILLAS',
+            label: 'Sillas',
+            isGroup: true,
+            items: effectiveChairItems,
+            catalogPrice: chairCatalogPrice
+          });
+          itemSelection['GRP-SILLAS'] = {
+            qty: existingChairQty,
+            unitPrice: chairUnitPrice
+          };
+        }
+      } else {
+        const existingLine = existingComputed?.lines.find(l => l.id_articulo === item.id_articulo);
+        const qty = existingLine ? Number(existingLine.cantidad) : 0;
+        if (item.activo !== 'No' || qty > 0) {
+          catalogEntries.push({
+            key: item.id_articulo,
+            label: item.nombre_articulo,
+            isGroup: false,
+            items: [item],
+            catalogPrice: Number(item.valor_unitario) || 0
+          });
+          itemSelection[item.id_articulo] = {
+            qty,
+            unitPrice: existingLine ? Number(existingLine.valor_unitario_aplicado) : Number(item.valor_unitario)
+          };
+        }
+      }
+    }
+
+    function getEntryAvail(entry) {
+      const targetItems = entry.isGroup
+        ? entry.items.filter(it => it.activo !== 'No')
+        : entry.items;
+      return targetItems.reduce((sum, it) => {
+        const loanedByOthers = getItemLoanedQty(it.id_articulo, excludeLoanId);
+        return sum + Math.max(0, (Number(it.cantidad_total) || 0) - loanedByOthers);
+      }, 0);
     }
 
     let fechaPrestamo = existingLoan ? existingLoan.fecha_prestamo : today;
     let fechaDevolucion = existingLoan ? existingLoan.fecha_devolucion : addDaysStr(today, 1);
+    let diasFechas = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
+    let diasCobrados = existingLoan
+      ? getLoanPricingBreakdown(existingLoan, 0).diasCobrados
+      : diasFechas;
+    let totalManual = existingLoan
+      && existingLoan.total_manual !== undefined
+      && existingLoan.total_manual !== null
+      && existingLoan.total_manual !== ''
+      && Number.isFinite(Number(existingLoan.total_manual))
+      ? Math.max(0, Number(existingLoan.total_manual))
+      : null;
+
     let tuvoTransporte = existingLoan ? existingLoan.tuvo_transporte : 'No';
     let costoTransporte = existingLoan ? (Number(existingLoan.costo_transporte) || 0) : 0;
     let devuelto = existingLoan ? existingLoan.devuelto : 'No';
@@ -1339,43 +1481,61 @@
     let observaciones = existingLoan?.observaciones || '';
     const inlineDraft = { nombre: '', tel: '', dir: '', torre: '', apto: '', numcasa: '' };
 
+    function computeModalTotals() {
+      let dailySub = 0;
+      for (const entry of catalogEntries) {
+        const sel = itemSelection[entry.key];
+        if (sel) dailySub += (Number(sel.qty) || 0) * (Number(sel.unitPrice) || 0);
+      }
+      const dias = Math.max(1, Math.round(Number(diasCobrados) || 1));
+      const sub = dailySub * dias;
+      const transp = tuvoTransporte === 'Sí' ? (Number(costoTransporte) || 0) : 0;
+      const totalSugerido = sub + transp;
+      const total = totalManual !== null ? totalManual : totalSugerido;
+      return { dailySub, dias, sub, transp, totalSugerido, total };
+    }
+
     function renderLoanModalContent() {
       const clientsSorted = [...db.clientes].sort((a, b) => a.nombre_completo.localeCompare(b.nombre_completo, 'es'));
       const selectedClient = db.clientes.find(c => c.id_cliente === selectedClientId);
 
-      const itemsHtml = db.inventario.filter(i => i.activo !== 'No' || (itemSelection[i.id_articulo]?.qty > 0)).map(item => {
-        const sel = itemSelection[item.id_articulo];
-        const loanedByOthers = getItemLoanedQty(item.id_articulo, existingLoan ? existingLoan.id_prestamo : null);
-        const avail = Math.max(0, (Number(item.cantidad_total) || 0) - loanedByOthers);
-        const lineSub = sel.qty * sel.unitPrice;
+      const itemsHtml = catalogEntries.map(entry => {
+        const sel = itemSelection[entry.key];
+        const avail = getEntryAvail(entry);
+        const lineDailySub = sel.qty * sel.unitPrice;
         const exceeds = sel.qty > avail;
 
         return `
-          <div class="calc-item-row ${sel.qty > 0 ? 'has-qty' : ''}" data-calc-row="${escapeHtml(item.id_articulo)}" data-avail="${avail}">
+          <div class="calc-item-row ${sel.qty > 0 ? 'has-qty' : ''}" data-calc-row="${escapeHtml(entry.key)}" data-avail="${avail}">
             <div style="flex:1;min-width:210px;">
-              <div style="font-weight:700;font-size:18px;">${escapeHtml(item.nombre_articulo)}</div>
+              <div style="font-weight:700;font-size:18px;">${escapeHtml(entry.label)}</div>
               <div style="font-size:14.5px;color:var(--ink-secondary);font-weight:500;">
-                ${formatCOP(sel.unitPrice)} c/u ·
+                ${formatCOP(sel.unitPrice)} c/u · día ·
                 <span style="color:${avail > 0 ? 'var(--apple-green)' : 'var(--apple-red)'};font-weight:600;">Disponibles: ${avail}</span>
-                ${sel.unitPrice !== Number(item.valor_unitario) ? `<button type="button" class="btn btn-sm btn-outline" style="min-height:30px;padding:2px 8px;margin-left:6px;" data-use-current-price="${escapeHtml(item.id_articulo)}">Usar tarifa actual (${formatCOP(item.valor_unitario)})</button>` : ''}
+                ${sel.unitPrice !== entry.catalogPrice ? `<button type="button" class="btn btn-sm btn-outline" style="min-height:30px;padding:2px 8px;margin-left:6px;" data-use-current-price="${escapeHtml(entry.key)}">Usar tarifa actual (${formatCOP(entry.catalogPrice)})</button>` : ''}
               </div>
-              <div data-qty-warn="${escapeHtml(item.id_articulo)}" style="color:var(--apple-red);font-size:14px;font-weight:600;margin-top:4px;${exceeds ? '' : 'display:none;'}">
+              <div data-qty-warn="${escapeHtml(entry.key)}" style="color:var(--apple-red);font-size:14px;font-weight:600;margin-top:4px;${exceeds ? '' : 'display:none;'}">
                 ${exceeds ? `Ojo: pides ${sel.qty} pero solo hay ${avail} disponibles` : ''}
               </div>
             </div>
 
             <div class="qty-stepper">
-              <button type="button" class="qty-btn" data-qty-minus="${escapeHtml(item.id_articulo)}" aria-label="Restar ${escapeHtml(item.nombre_articulo)}">−</button>
-              <input type="number" min="0" step="1" class="qty-input tabular" data-qty-input="${escapeHtml(item.id_articulo)}" value="${sel.qty}" aria-label="Cantidad de ${escapeHtml(item.nombre_articulo)}">
-              <button type="button" class="qty-btn" data-qty-plus="${escapeHtml(item.id_articulo)}" aria-label="Sumar ${escapeHtml(item.nombre_articulo)}">+</button>
+              <button type="button" class="qty-btn" data-qty-minus="${escapeHtml(entry.key)}" aria-label="Restar ${escapeHtml(entry.label)}">−</button>
+              <input type="number" min="0" step="1" class="qty-input tabular" data-qty-input="${escapeHtml(entry.key)}" value="${sel.qty}" aria-label="Cantidad de ${escapeHtml(entry.label)}">
+              <button type="button" class="qty-btn" data-qty-plus="${escapeHtml(entry.key)}" aria-label="Sumar ${escapeHtml(entry.label)}">+</button>
             </div>
 
-            <div style="min-width:105px;text-align:right;font-weight:700;font-size:19px;" class="tabular" data-line-sub="${escapeHtml(item.id_articulo)}">
-              ${formatCOP(lineSub)}
+            <div style="min-width:115px;text-align:right;font-weight:700;font-size:19px;" class="tabular" data-line-sub="${escapeHtml(entry.key)}">
+              ${formatCOP(lineDailySub)}<span style="display:block;font-size:12.5px;font-weight:500;color:var(--ink-tertiary);">por día</span>
             </div>
           </div>
         `;
       }).join('');
+
+      const totalsPreview = computeModalTotals();
+      const quickDayChoices = diasFechas > 1
+        ? Array.from({ length: Math.min(diasFechas, 5) }, (_, idx) => idx + 1)
+        : [];
 
       const bodyHtml = `
         <div class="cards-stack">
@@ -1446,7 +1606,7 @@
 
           <section class="step-section">
             <h3 class="step-heading"><span class="step-num">2</span> ¿Qué artículos lleva?</h3>
-            <p class="field-hint" style="margin:0;">El precio se calcula automáticamente según la cantidad que anotes.</p>
+            <p class="field-hint" style="margin:0;">El valor de cada fila es por día y en el paso 3 y 4 se multiplica por los días del préstamo.</p>
             <div class="cards-stack" style="gap:10px;">
               ${itemsHtml}
             </div>
@@ -1463,11 +1623,53 @@
                 <label class="field-label" for="loan-fecha-dev">Fecha de devolución *</label>
                 <input type="date" id="loan-fecha-dev" class="input" value="${escapeHtml(fechaDevolucion)}">
                 <div class="filter-pills" style="margin-top:4px;">
-                  <button type="button" class="filter-pill" data-quick-days="0">Hoy</button>
-                  <button type="button" class="filter-pill" data-quick-days="1">Mañana</button>
-                  <button type="button" class="filter-pill" data-quick-days="2">En 2 días</button>
-                  <button type="button" class="filter-pill" data-quick-days="3">En 3 días</button>
+                  <button type="button" class="filter-pill ${fechaDevolucion === addDaysStr(fechaPrestamo, 0) ? 'active' : ''}" data-quick-days="0">Hoy (1 día)</button>
+                  <button type="button" class="filter-pill ${fechaDevolucion === addDaysStr(fechaPrestamo, 1) ? 'active' : ''}" data-quick-days="1">Mañana (2 días)</button>
+                  <button type="button" class="filter-pill ${fechaDevolucion === addDaysStr(fechaPrestamo, 2) ? 'active' : ''}" data-quick-days="2">En 2 días (3 días)</button>
+                  <button type="button" class="filter-pill ${fechaDevolucion === addDaysStr(fechaPrestamo, 3) ? 'active' : ''}" data-quick-days="3">En 3 días (4 días)</button>
                 </div>
+              </div>
+            </div>
+
+            <div class="days-billing-card">
+              <div class="days-billing-head">
+                <div>
+                  <div style="font-weight:700;font-size:17px;">
+                    Duración según fechas: <span style="color:var(--apple-blue);" id="calc-dias-fechas-lbl">${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}</span>
+                  </div>
+                  <div class="field-hint" style="margin-top:2px;">
+                    ${fechaDevolucion < fechaPrestamo
+                      ? '<span style="color:var(--apple-red);font-weight:600;">Ojo: la fecha de devolución es anterior al préstamo</span>'
+                      : `Del ${formatDateEs(fechaPrestamo)} al ${formatDateEs(fechaDevolucion)} (contando ambos días)`}
+                  </div>
+                </div>
+              </div>
+
+              <div class="days-billing-controls">
+                <div class="field-group" style="flex:1;min-width:210px;">
+                  <span class="field-label">¿Cuántos días le vas a cobrar?</span>
+                  ${quickDayChoices.length > 0 ? `
+                    <div class="filter-pills" style="margin-top:2px;">
+                      ${quickDayChoices.map(d => `
+                        <button type="button" class="filter-pill ${diasCobrados === d ? 'active' : ''}" data-pick-dias="${d}">
+                          ${d} ${d === 1 ? 'día' : 'días'}${d === diasFechas ? ' (todos)' : ''}
+                        </button>
+                      `).join('')}
+                    </div>
+                  ` : `<span class="field-hint">Alquiler de 1 día (puedes ajustar con − o +)</span>`}
+                </div>
+
+                <div class="qty-stepper" aria-label="Días a cobrar">
+                  <button type="button" class="qty-btn" id="btn-dias-minus" aria-label="Restar un día">−</button>
+                  <input type="number" min="1" step="1" class="qty-input tabular" id="loan-dias-input" value="${diasCobrados}" aria-label="Días a cobrar">
+                  <button type="button" class="qty-btn" id="btn-dias-plus" aria-label="Sumar un día">+</button>
+                </div>
+              </div>
+
+              <div id="dias-custom-note" class="inline-info" style="padding:8px 12px;font-size:14.5px;${diasCobrados !== diasFechas ? '' : 'display:none;'}">
+                ${diasCobrados < diasFechas
+                  ? `Se los lleva ${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}, pero solo cobrarás <strong>${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}</strong>.`
+                  : `Cobrando <strong>${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}</strong> (las fechas marcan ${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}).`}
               </div>
             </div>
 
@@ -1486,20 +1688,41 @@
           </section>
 
           <section class="step-section">
-            <h3 class="step-heading"><span class="step-num">4</span> Total, Cobro y Devolución</h3>
+            <h3 class="step-heading"><span class="step-num">4</span> ${existingLoan ? 'Total, Cobro y Devolución' : 'Total y Cobro'}</h3>
 
             <div class="receipt-box">
               <div class="receipt-line">
-                <span>Subtotal artículos</span>
+                <span>Artículos por día</span>
+                <span class="tabular" id="calc-daily-lbl">$ 0</span>
+              </div>
+              <div class="receipt-line">
+                <span>Días a cobrar</span>
+                <span class="tabular" id="calc-days-lbl">1 día</span>
+              </div>
+              <div class="receipt-line">
+                <span>Subtotal artículos (<span id="calc-days-mult-lbl">1 día</span>)</span>
                 <span class="tabular" id="calc-subtotal-lbl">$ 0</span>
               </div>
               <div class="receipt-line">
                 <span>Transporte</span>
                 <span class="tabular" id="calc-transp-lbl">$ 0</span>
               </div>
-              <div class="receipt-total">
-                <span>Total a cobrar</span>
-                <span class="tabular" id="calc-total-lbl">$ 0</span>
+              <div class="receipt-line" id="calc-suggested-row" style="${totalManual !== null && totalManual !== totalsPreview.totalSugerido ? '' : 'display:none;'}">
+                <span>Total sugerido</span>
+                <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span class="tabular" id="calc-suggested-lbl" style="text-decoration:line-through;color:var(--ink-tertiary);">$ 0</span>
+                  <button type="button" class="btn btn-sm btn-secondary" id="btn-reset-total-manual" style="min-height:30px;padding:3px 10px;">Usar sugerido</button>
+                </span>
+              </div>
+              <div class="receipt-total-edit">
+                <div class="receipt-total-label-wrap">
+                  <label class="receipt-total-label" for="loan-total-input">Total a cobrar ($)</label>
+                  <span class="field-hint" id="calc-total-hint">Calculado automáticamente · editable si deseas ajustar el valor</span>
+                </div>
+                <div class="receipt-total-input-wrap">
+                  <span class="currency-prefix">$</span>
+                  <input type="number" min="0" step="500" id="loan-total-input" class="input tabular receipt-total-input" value="${totalsPreview.total}" aria-label="Total a cobrar en pesos">
+                </div>
               </div>
             </div>
 
@@ -1540,13 +1763,15 @@
               </div>
             `}
 
-            <div class="field-group">
-              <span class="field-label">¿Ya devolvió los artículos?</span>
-              <div class="choice-row">
-                <button type="button" class="choice-btn ${devuelto === 'No' ? 'selected' : ''}" id="dev-no">${icon('box', 'icon-sm')} No, en préstamo</button>
-                <button type="button" class="choice-btn ${devuelto === 'Sí' ? 'selected' : ''}" id="dev-si">${icon('checkCircle', 'icon-sm')} Sí, ya devolvió</button>
+            ${existingLoan ? `
+              <div class="field-group">
+                <span class="field-label">¿Ya devolvió los artículos?</span>
+                <div class="choice-row">
+                  <button type="button" class="choice-btn ${devuelto === 'No' ? 'selected' : ''}" id="dev-no">${icon('box', 'icon-sm')} No, en préstamo</button>
+                  <button type="button" class="choice-btn ${devuelto === 'Sí' ? 'selected' : ''}" id="dev-si">${icon('checkCircle', 'icon-sm')} Sí, ya devolvió</button>
+                </div>
               </div>
-            </div>
+            ` : ''}
 
             <div class="field-group">
               <label class="field-label" for="loan-obs">Observaciones (opcional)</label>
@@ -1563,27 +1788,39 @@
 
       openModal(existingLoan ? 'Editar Préstamo' : 'Nuevo Préstamo', bodyHtml, footerHtml);
       bindLoanModalEvents();
-      updateTotalsUI();
+      updateTotalsUI(false);
     }
 
-    function computeModalTotals() {
-      let sub = 0;
-      for (const item of db.inventario) {
-        const sel = itemSelection[item.id_articulo];
-        if (sel) sub += (Number(sel.qty) || 0) * (Number(sel.unitPrice) || 0);
-      }
-      const transp = tuvoTransporte === 'Sí' ? (Number(costoTransporte) || 0) : 0;
-      return { sub, transp, total: sub + transp };
-    }
-
-    function updateTotalsUI() {
-      const { sub, transp, total } = computeModalTotals();
+    function updateTotalsUI(skipTotalInputSync = false) {
+      const { dailySub, dias, sub, transp, totalSugerido, total } = computeModalTotals();
+      const dailyEl = document.getElementById('calc-daily-lbl');
+      const daysEl = document.getElementById('calc-days-lbl');
+      const daysMultEl = document.getElementById('calc-days-mult-lbl');
       const subEl = document.getElementById('calc-subtotal-lbl');
       const trEl = document.getElementById('calc-transp-lbl');
-      const totEl = document.getElementById('calc-total-lbl');
+      const sugRow = document.getElementById('calc-suggested-row');
+      const sugLbl = document.getElementById('calc-suggested-lbl');
+      const hintEl = document.getElementById('calc-total-hint');
+      const totalInput = document.getElementById('loan-total-input');
+
+      const daysText = `${dias} ${dias === 1 ? 'día' : 'días'}`;
+      if (dailyEl) dailyEl.textContent = formatCOP(dailySub);
+      if (daysEl) daysEl.textContent = dias !== diasFechas ? `${daysText} (de ${diasFechas} días)` : daysText;
+      if (daysMultEl) daysMultEl.textContent = daysText;
       if (subEl) subEl.textContent = formatCOP(sub);
       if (trEl) trEl.textContent = formatCOP(transp);
-      if (totEl) totEl.textContent = formatCOP(total);
+
+      const isManualOverride = totalManual !== null && totalManual !== totalSugerido;
+      if (sugRow) sugRow.style.display = isManualOverride ? '' : 'none';
+      if (sugLbl) sugLbl.textContent = formatCOP(totalSugerido);
+      if (hintEl) {
+        hintEl.textContent = isManualOverride
+          ? `Valor ajustado manualmente (el cálculo sugerido era ${formatCOP(totalSugerido)})`
+          : 'Calculado automáticamente · editable si deseas ajustar el valor';
+      }
+      if (!skipTotalInputSync && totalInput) {
+        totalInput.value = total;
+      }
 
       const saldoPrev = document.getElementById('loan-saldo-preview');
       if (saldoPrev) {
@@ -1687,6 +1924,7 @@
         btn.addEventListener('click', () => {
           const id = btn.dataset.qtyMinus;
           itemSelection[id].qty = Math.max(0, (Number(itemSelection[id].qty) || 0) - 1);
+          totalManual = null;
           renderLoanModalContent();
         });
       });
@@ -1694,6 +1932,7 @@
         btn.addEventListener('click', () => {
           const id = btn.dataset.qtyPlus;
           itemSelection[id].qty = (Number(itemSelection[id].qty) || 0) + 1;
+          totalManual = null;
           renderLoanModalContent();
         });
       });
@@ -1702,8 +1941,11 @@
           const id = inp.dataset.qtyInput;
           const v = Math.max(0, parseInt(e.target.value, 10) || 0);
           itemSelection[id].qty = v;
+          totalManual = null;
           const subEl = document.querySelector(`[data-line-sub="${id}"]`);
-          if (subEl) subEl.textContent = formatCOP(v * itemSelection[id].unitPrice);
+          if (subEl) {
+            subEl.innerHTML = `${formatCOP(v * itemSelection[id].unitPrice)}<span style="display:block;font-size:12.5px;font-weight:500;color:var(--ink-tertiary);">por día</span>`;
+          }
           const rowEl = document.querySelector(`[data-calc-row="${id}"]`);
           if (rowEl) {
             rowEl.classList.toggle('has-qty', v > 0);
@@ -1719,39 +1961,101 @@
               }
             }
           }
-          updateTotalsUI();
+          updateTotalsUI(false);
         });
       });
       document.querySelectorAll('[data-use-current-price]').forEach(btn => {
         btn.addEventListener('click', () => {
           const id = btn.dataset.useCurrentPrice;
-          const it = db.inventario.find(i => i.id_articulo === id);
-          if (it) {
-            itemSelection[id].unitPrice = Number(it.valor_unitario);
+          const entry = catalogEntries.find(e => e.key === id);
+          if (entry && itemSelection[id]) {
+            itemSelection[id].unitPrice = entry.catalogPrice;
+            totalManual = null;
             renderLoanModalContent();
           }
         });
       });
 
-      document.getElementById('loan-fecha-inicio').addEventListener('change', (e) => { fechaPrestamo = e.target.value; });
-      document.getElementById('loan-fecha-dev').addEventListener('change', (e) => { fechaDevolucion = e.target.value; });
+      document.getElementById('loan-fecha-inicio').addEventListener('change', (e) => {
+        fechaPrestamo = e.target.value || getLocalDateStr();
+        diasFechas = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
+        diasCobrados = diasFechas;
+        totalManual = null;
+        renderLoanModalContent();
+      });
+      document.getElementById('loan-fecha-dev').addEventListener('change', (e) => {
+        fechaDevolucion = e.target.value || fechaPrestamo;
+        diasFechas = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
+        diasCobrados = diasFechas;
+        totalManual = null;
+        renderLoanModalContent();
+      });
       document.querySelectorAll('[data-quick-days]').forEach(btn => {
         btn.addEventListener('click', () => {
           const days = parseInt(btn.dataset.quickDays, 10);
           const base = document.getElementById('loan-fecha-inicio').value || getLocalDateStr();
           fechaPrestamo = base;
           fechaDevolucion = addDaysStr(base, days);
-          document.getElementById('loan-fecha-dev').value = fechaDevolucion;
+          diasFechas = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
+          diasCobrados = diasFechas;
+          totalManual = null;
+          renderLoanModalContent();
         });
       });
+
+      document.querySelectorAll('[data-pick-dias]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          diasCobrados = Math.max(1, parseInt(btn.dataset.pickDias, 10) || 1);
+          totalManual = null;
+          renderLoanModalContent();
+        });
+      });
+      document.getElementById('btn-dias-minus').addEventListener('click', () => {
+        diasCobrados = Math.max(1, (Number(diasCobrados) || 1) - 1);
+        totalManual = null;
+        renderLoanModalContent();
+      });
+      document.getElementById('btn-dias-plus').addEventListener('click', () => {
+        diasCobrados = Math.max(1, (Number(diasCobrados) || 1) + 1);
+        totalManual = null;
+        renderLoanModalContent();
+      });
+      const diasInp = document.getElementById('loan-dias-input');
+      if (diasInp) {
+        diasInp.addEventListener('input', (e) => {
+          const raw = String(e.target.value || '').trim();
+          diasCobrados = raw === '' ? 1 : Math.max(1, parseInt(raw, 10) || 1);
+          totalManual = null;
+          document.querySelectorAll('[data-pick-dias]').forEach(b => {
+            b.classList.toggle('active', parseInt(b.dataset.pickDias, 10) === diasCobrados);
+          });
+          const noteEl = document.getElementById('dias-custom-note');
+          if (noteEl) {
+            if (diasCobrados !== diasFechas) {
+              noteEl.style.display = '';
+              noteEl.innerHTML = diasCobrados < diasFechas
+                ? `Se los lleva ${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}, pero solo cobrarás <strong>${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}</strong>.`
+                : `Cobrando <strong>${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}</strong> (las fechas marcan ${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}).`;
+            } else {
+              noteEl.style.display = 'none';
+            }
+          }
+          updateTotalsUI(false);
+        });
+        diasInp.addEventListener('blur', () => {
+          diasInp.value = diasCobrados;
+        });
+      }
 
       document.getElementById('transp-no').addEventListener('click', () => {
         tuvoTransporte = 'No';
         costoTransporte = 0;
+        totalManual = null;
         renderLoanModalContent();
       });
       document.getElementById('transp-si').addEventListener('click', () => {
         tuvoTransporte = 'Sí';
+        totalManual = null;
         renderLoanModalContent();
         const inp = document.getElementById('loan-transp-cost');
         if (inp) inp.focus();
@@ -1760,7 +2064,38 @@
       if (transpInp) {
         transpInp.addEventListener('input', (e) => {
           costoTransporte = Math.max(0, Number(e.target.value) || 0);
-          updateTotalsUI();
+          totalManual = null;
+          updateTotalsUI(false);
+        });
+      }
+
+      const totalInp = document.getElementById('loan-total-input');
+      if (totalInp) {
+        totalInp.addEventListener('input', (e) => {
+          const raw = String(e.target.value || '').trim();
+          const { totalSugerido } = computeModalTotals();
+          if (raw === '') {
+            totalManual = null;
+          } else {
+            const val = Math.max(0, Math.round(Number(raw) || 0));
+            totalManual = val === totalSugerido ? null : val;
+          }
+          updateTotalsUI(true);
+        });
+        totalInp.addEventListener('blur', () => {
+          if (String(totalInp.value || '').trim() === '') {
+            const { total } = computeModalTotals();
+            totalInp.value = total;
+            updateTotalsUI(true);
+          }
+        });
+      }
+
+      const resetTotalBtn = document.getElementById('btn-reset-total-manual');
+      if (resetTotalBtn) {
+        resetTotalBtn.addEventListener('click', () => {
+          totalManual = null;
+          updateTotalsUI(false);
         });
       }
 
@@ -1774,7 +2109,7 @@
       if (abonoInp) {
         abonoInp.addEventListener('input', (e) => {
           abonoAmount = Math.max(0, Number(e.target.value) || 0);
-          updateTotalsUI();
+          updateTotalsUI(true);
         });
       }
       const methodSel = document.getElementById('loan-pay-method');
@@ -1782,17 +2117,69 @@
         methodSel.addEventListener('change', (e) => { payMethod = e.target.value; });
       }
 
-      document.getElementById('dev-no').addEventListener('click', () => {
-        devuelto = 'No';
-        renderLoanModalContent();
-      });
-      document.getElementById('dev-si').addEventListener('click', () => {
-        devuelto = 'Sí';
-        renderLoanModalContent();
-      });
+      const devNoBtn = document.getElementById('dev-no');
+      const devSiBtn = document.getElementById('dev-si');
+      if (devNoBtn && devSiBtn) {
+        devNoBtn.addEventListener('click', () => {
+          devuelto = 'No';
+          renderLoanModalContent();
+        });
+        devSiBtn.addEventListener('click', () => {
+          devuelto = 'Sí';
+          renderLoanModalContent();
+        });
+      }
 
       document.getElementById('loan-cancel').addEventListener('click', closeModal);
       document.getElementById('loan-save').addEventListener('click', handleSaveLoan);
+    }
+
+    function expandSelectedDetailLines() {
+      const lines = [];
+      for (const entry of catalogEntries) {
+        const sel = itemSelection[entry.key];
+        const qty = Number(sel && sel.qty) || 0;
+        const unitPrice = Number(sel && sel.unitPrice) || 0;
+        if (qty <= 0) continue;
+
+        if (!entry.isGroup) {
+          lines.push({
+            id_articulo: entry.key,
+            cantidad: qty,
+            valor_unitario_aplicado: unitPrice
+          });
+        } else {
+          let remaining = qty;
+          const groupAllocations = [];
+          for (const it of entry.items) {
+            if (remaining <= 0) break;
+            const avail = Math.max(0, (Number(it.cantidad_total) || 0) - getItemLoanedQty(it.id_articulo, excludeLoanId));
+            const take = Math.min(remaining, avail);
+            if (take > 0) {
+              groupAllocations.push({
+                id_articulo: it.id_articulo,
+                cantidad: take,
+                valor_unitario_aplicado: unitPrice
+              });
+              remaining -= take;
+            }
+          }
+          if (remaining > 0 && entry.items.length > 0) {
+            const firstId = entry.items[0].id_articulo;
+            const firstLine = groupAllocations.find(l => l.id_articulo === firstId);
+            if (firstLine) firstLine.cantidad += remaining;
+            else {
+              groupAllocations.push({
+                id_articulo: firstId,
+                cantidad: remaining,
+                valor_unitario_aplicado: unitPrice
+              });
+            }
+          }
+          lines.push(...groupAllocations);
+        }
+      }
+      return lines;
     }
 
     function handleSaveLoan() {
@@ -1800,25 +2187,25 @@
         return showToast('Primero selecciona o guarda un cliente.', 'warn');
       }
 
-      const selectedLines = Object.entries(itemSelection)
-        .filter(([, val]) => Number(val.qty) > 0)
-        .map(([itemId, val]) => ({
-          id_articulo: itemId,
-          cantidad: Number(val.qty),
-          valor_unitario_aplicado: Number(val.unitPrice)
-        }));
-
+      const selectedLines = expandSelectedDetailLines();
       if (selectedLines.length === 0) {
         return showToast('Elige al menos 1 silla, mesa, mantel o dispensador.', 'warn');
       }
 
       fechaPrestamo = document.getElementById('loan-fecha-inicio').value || getLocalDateStr();
       fechaDevolucion = document.getElementById('loan-fecha-dev').value || fechaPrestamo;
+      const diasFechasFinal = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
+      const diasCobradosFinal = Math.max(1, Math.round(Number(diasCobrados) || 1));
       const obs = document.getElementById('loan-obs').value.trim();
       const transpFinal = tuvoTransporte === 'Sí' ? (Number(costoTransporte) || 0) : 0;
 
-      const subtotal = selectedLines.reduce((s, l) => s + l.cantidad * l.valor_unitario_aplicado, 0);
-      const total = subtotal + transpFinal;
+      const dailySub = selectedLines.reduce((s, l) => s + l.cantidad * l.valor_unitario_aplicado, 0);
+      const subtotalFinal = dailySub * diasCobradosFinal;
+      const totalSugeridoFinal = subtotalFinal + transpFinal;
+      const totalManualFinal = totalManual !== null && totalManual !== totalSugeridoFinal
+        ? Math.max(0, Math.round(Number(totalManual) || 0))
+        : null;
+      const total = totalManualFinal !== null ? totalManualFinal : totalSugeridoFinal;
 
       const nowIso = new Date().toISOString();
 
@@ -1826,6 +2213,8 @@
         existingLoan.id_cliente = selectedClientId;
         existingLoan.fecha_prestamo = fechaPrestamo;
         existingLoan.fecha_devolucion = fechaDevolucion;
+        existingLoan.dias_fechas = diasFechasFinal;
+        existingLoan.dias_cobrados = diasCobradosFinal;
         existingLoan.devuelto = devuelto;
         if (devuelto === 'Sí' && !existingLoan.fecha_devolucion_real) {
           existingLoan.fecha_devolucion_real = getLocalDateStr();
@@ -1834,6 +2223,7 @@
         }
         existingLoan.tuvo_transporte = tuvoTransporte;
         existingLoan.costo_transporte = transpFinal;
+        existingLoan.total_manual = totalManualFinal;
         existingLoan.observaciones = obs;
         existingLoan.updated_at = nowIso;
 
@@ -1907,10 +2297,13 @@
           id_cliente: selectedClientId,
           fecha_prestamo: fechaPrestamo,
           fecha_devolucion: fechaDevolucion,
-          devuelto: devuelto,
-          fecha_devolucion_real: devuelto === 'Sí' ? getLocalDateStr() : '',
+          dias_fechas: diasFechasFinal,
+          dias_cobrados: diasCobradosFinal,
+          devuelto: 'No',
+          fecha_devolucion_real: '',
           tuvo_transporte: tuvoTransporte,
           costo_transporte: transpFinal,
+          total_manual: totalManualFinal,
           estado_pago: stPago,
           monto_pagado: paidAmt,
           observaciones: obs,
@@ -2126,7 +2519,7 @@
       </p>
       <div class="grouped-well">
         <ul class="items-list">
-          ${info.lines.map(l => `<li><span>${l.cantidad} × ${escapeHtml(l.nombre_articulo)}</span></li>`).join('')}
+          ${info.displayLines.map(l => `<li><span>${l.cantidad} × ${escapeHtml(l.nombre_articulo)}</span></li>`).join('')}
         </ul>
       </div>
       <div class="field-group">
@@ -2192,15 +2585,20 @@
     const waPhone = formatWhatsAppPhone(info.client?.telefono);
     if (!waPhone) return showToast('Este cliente no tiene teléfono registrado.', 'warn');
 
-    const linesTxt = info.lines.map(l => `• ${l.cantidad} × ${l.nombre_articulo} = ${formatCOP(l.subtotal)}`).join('\n');
+    const linesTxt = info.displayLines
+      .map(l => `• ${l.cantidad} × ${l.nombre_articulo}${info.diasCobrados > 1 ? ` (${formatCOP(l.valor_unitario_aplicado)}/día)` : ''} = ${formatCOP(l.subtotal)}${info.diasCobrados > 1 ? '/día' : ''}`)
+      .join('\n');
     const msg = [
       `Hola ${info.client.nombre_completo}, te envío el resumen de tu alquiler en ${db.configuracion?.nombre_negocio || 'Mi Alquiler'}:`,
-      `Préstamo: ${formatDateEs(loan.fecha_prestamo)} · Devolución: ${formatDateEs(loan.fecha_devolucion)}`,
+      `Préstamo: ${formatDateEs(loan.fecha_prestamo)} · Devolución: ${formatDateEs(loan.fecha_devolucion)} (${info.diasFechas} ${info.diasFechas === 1 ? 'día' : 'días'})`,
       `Entrega: ${formatAddressFull(info.client)}`,
       `Artículos:`,
       linesTxt,
+      info.diasCobrados > 1 ? `Subtotal (${info.diasCobrados} días cobrados): ${formatCOP(info.subtotal)}` : null,
       loan.tuvo_transporte === 'Sí' ? `Transporte: ${formatCOP(info.transporte)}` : null,
-      `Total: ${formatCOP(info.total)}`,
+      info.totalManual !== null && info.totalManual !== info.totalSugerido
+        ? `Total acordado: ${formatCOP(info.total)}`
+        : `Total: ${formatCOP(info.total)}`,
       `Pagado/Abonado: ${formatCOP(info.pagado)}`,
       info.saldo > 0 ? `Saldo pendiente: ${formatCOP(info.saldo)}` : `Estado: Pagado completo`,
       `¡Muchas gracias!`

@@ -1,1 +1,1 @@
-id_prestamo,id_cliente,fecha_prestamo,fecha_devolucion,devuelto,fecha_devolucion_real,tuvo_transporte,costo_transporte,estado_pago,monto_pagado,observaciones
+id_prestamo,id_cliente,fecha_prestamo,fecha_devolucion,dias_fechas,dias_cobrados,devuelto,fecha_devolucion_real,tuvo_transporte,costo_transporte,total_manual,estado_pago,monto_pagado,observaciones
