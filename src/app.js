@@ -394,13 +394,26 @@
   }
 
   // ---------- Modals ----------
-  function openModal(title, bodyHtml, footerHtml = '') {
-    document.getElementById('modal-title').textContent = title;
-    document.getElementById('modal-body').innerHTML = bodyHtml;
-    document.getElementById('modal-footer').innerHTML = footerHtml;
+  function openModal(title, bodyHtml, footerHtml = '', options = {}) {
     const backdrop = document.getElementById('modal-backdrop');
+    const bodyEl = document.getElementById('modal-body');
+    const footerEl = document.getElementById('modal-footer');
+    const preserveScroll = Boolean(options && options.preserveScroll) && !backdrop.classList.contains('hidden');
+    const prevBodyScroll = preserveScroll ? bodyEl.scrollTop : 0;
+    const prevBackdropScroll = preserveScroll ? backdrop.scrollTop : 0;
+
+    document.getElementById('modal-title').textContent = title;
+    bodyEl.innerHTML = bodyHtml;
+    footerEl.innerHTML = footerHtml;
     backdrop.classList.remove('hidden');
-    document.getElementById('modal-body').scrollTop = 0;
+
+    if (preserveScroll) {
+      bodyEl.scrollTop = prevBodyScroll;
+      backdrop.scrollTop = prevBackdropScroll;
+    } else {
+      bodyEl.scrollTop = 0;
+      backdrop.scrollTop = 0;
+    }
   }
 
   function closeModal() {
@@ -1480,6 +1493,7 @@
     let payMethod = 'Efectivo';
     let observaciones = existingLoan?.observaciones || '';
     const inlineDraft = { nombre: '', tel: '', dir: '', torre: '', apto: '', numcasa: '' };
+    let hasRenderedLoanModal = false;
 
     function computeModalTotals() {
       let dailySub = 0;
@@ -1493,6 +1507,22 @@
       const totalSugerido = sub + transp;
       const total = totalManual !== null ? totalManual : totalSugerido;
       return { dailySub, dias, sub, transp, totalSugerido, total };
+    }
+
+    function renderQuickDayChoicesHtml() {
+      if (diasFechas <= 1) {
+        return `<span class="field-hint">Alquiler de 1 día (puedes ajustar con − o +)</span>`;
+      }
+      const choices = Array.from({ length: Math.min(diasFechas, 5) }, (_, idx) => idx + 1);
+      return `
+        <div class="filter-pills" style="margin-top:2px;">
+          ${choices.map(d => `
+            <button type="button" class="filter-pill ${diasCobrados === d ? 'active' : ''}" data-pick-dias="${d}">
+              ${d} ${d === 1 ? 'día' : 'días'}${d === diasFechas ? ' (todos)' : ''}
+            </button>
+          `).join('')}
+        </div>
+      `;
     }
 
     function renderLoanModalContent() {
@@ -1509,7 +1539,7 @@
           <div class="calc-item-row ${sel.qty > 0 ? 'has-qty' : ''}" data-calc-row="${escapeHtml(entry.key)}" data-avail="${avail}">
             <div style="flex:1;min-width:210px;">
               <div style="font-weight:700;font-size:18px;">${escapeHtml(entry.label)}</div>
-              <div style="font-size:14.5px;color:var(--ink-secondary);font-weight:500;">
+              <div style="font-size:14.5px;color:var(--ink-secondary);font-weight:500;" data-price-meta="${escapeHtml(entry.key)}">
                 ${formatCOP(sel.unitPrice)} c/u · día ·
                 <span style="color:${avail > 0 ? 'var(--apple-green)' : 'var(--apple-red)'};font-weight:600;">Disponibles: ${avail}</span>
                 ${sel.unitPrice !== entry.catalogPrice ? `<button type="button" class="btn btn-sm btn-outline" style="min-height:30px;padding:2px 8px;margin-left:6px;" data-use-current-price="${escapeHtml(entry.key)}">Usar tarifa actual (${formatCOP(entry.catalogPrice)})</button>` : ''}
@@ -1533,9 +1563,6 @@
       }).join('');
 
       const totalsPreview = computeModalTotals();
-      const quickDayChoices = diasFechas > 1
-        ? Array.from({ length: Math.min(diasFechas, 5) }, (_, idx) => idx + 1)
-        : [];
 
       const bodyHtml = `
         <div class="cards-stack">
@@ -1637,7 +1664,7 @@
                   <div style="font-weight:700;font-size:17px;">
                     Duración según fechas: <span style="color:var(--apple-blue);" id="calc-dias-fechas-lbl">${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}</span>
                   </div>
-                  <div class="field-hint" style="margin-top:2px;">
+                  <div class="field-hint" id="calc-dias-fechas-hint" style="margin-top:2px;">
                     ${fechaDevolucion < fechaPrestamo
                       ? '<span style="color:var(--apple-red);font-weight:600;">Ojo: la fecha de devolución es anterior al préstamo</span>'
                       : `Del ${formatDateEs(fechaPrestamo)} al ${formatDateEs(fechaDevolucion)} (contando ambos días)`}
@@ -1648,15 +1675,9 @@
               <div class="days-billing-controls">
                 <div class="field-group" style="flex:1;min-width:210px;">
                   <span class="field-label">¿Cuántos días le vas a cobrar?</span>
-                  ${quickDayChoices.length > 0 ? `
-                    <div class="filter-pills" style="margin-top:2px;">
-                      ${quickDayChoices.map(d => `
-                        <button type="button" class="filter-pill ${diasCobrados === d ? 'active' : ''}" data-pick-dias="${d}">
-                          ${d} ${d === 1 ? 'día' : 'días'}${d === diasFechas ? ' (todos)' : ''}
-                        </button>
-                      `).join('')}
-                    </div>
-                  ` : `<span class="field-hint">Alquiler de 1 día (puedes ajustar con − o +)</span>`}
+                  <div id="quick-day-choices-container">
+                    ${renderQuickDayChoicesHtml()}
+                  </div>
                 </div>
 
                 <div class="qty-stepper" aria-label="Días a cobrar">
@@ -1786,7 +1807,13 @@
         <button type="button" class="btn btn-lg btn-primary" id="loan-save">${icon('check')} Guardar Préstamo</button>
       `;
 
-      openModal(existingLoan ? 'Editar Préstamo' : 'Nuevo Préstamo', bodyHtml, footerHtml);
+      openModal(
+        existingLoan ? 'Editar Préstamo' : 'Nuevo Préstamo',
+        bodyHtml,
+        footerHtml,
+        { preserveScroll: hasRenderedLoanModal }
+      );
+      hasRenderedLoanModal = true;
       bindLoanModalEvents();
       updateTotalsUI(false);
     }
@@ -1827,6 +1854,128 @@
         const abono = Number(abonoAmount) || 0;
         saldoPrev.textContent = formatCOP(Math.max(0, total - abono));
       }
+    }
+
+    function updateItemRowUI(id, skipQtyInputSync = false) {
+      const sel = itemSelection[id];
+      const entry = catalogEntries.find(e => e.key === id);
+      if (!sel || !entry) return;
+      const v = Math.max(0, Number(sel.qty) || 0);
+      const rowEl = document.querySelector(`[data-calc-row="${id}"]`);
+      const avail = rowEl ? (Number(rowEl.dataset.avail) || 0) : getEntryAvail(entry);
+
+      if (!skipQtyInputSync) {
+        const qtyInp = document.querySelector(`[data-qty-input="${id}"]`);
+        if (qtyInp) qtyInp.value = v;
+      }
+
+      const subEl = document.querySelector(`[data-line-sub="${id}"]`);
+      if (subEl) {
+        subEl.innerHTML = `${formatCOP(v * sel.unitPrice)}<span style="display:block;font-size:12.5px;font-weight:500;color:var(--ink-tertiary);">por día</span>`;
+      }
+
+      if (rowEl) {
+        rowEl.classList.toggle('has-qty', v > 0);
+        const warnEl = document.querySelector(`[data-qty-warn="${id}"]`);
+        if (warnEl) {
+          if (v > avail) {
+            warnEl.style.display = '';
+            warnEl.textContent = `Ojo: pides ${v} pero solo hay ${avail} disponibles`;
+          } else {
+            warnEl.style.display = 'none';
+            warnEl.textContent = '';
+          }
+        }
+      }
+
+      const priceMeta = document.querySelector(`[data-price-meta="${id}"]`);
+      if (priceMeta) {
+        priceMeta.innerHTML = `
+          ${formatCOP(sel.unitPrice)} c/u · día ·
+          <span style="color:${avail > 0 ? 'var(--apple-green)' : 'var(--apple-red)'};font-weight:600;">Disponibles: ${avail}</span>
+          ${sel.unitPrice !== entry.catalogPrice ? `<button type="button" class="btn btn-sm btn-outline" style="min-height:30px;padding:2px 8px;margin-left:6px;" data-use-current-price="${escapeHtml(entry.key)}">Usar tarifa actual (${formatCOP(entry.catalogPrice)})</button>` : ''}
+        `;
+      }
+
+      updateTotalsUI(false);
+    }
+
+    function updateDatesAndDaysUI(skipDiasInputSync = false) {
+      const inicioEl = document.getElementById('loan-fecha-inicio');
+      const devEl = document.getElementById('loan-fecha-dev');
+      if (inicioEl && inicioEl.value !== fechaPrestamo) inicioEl.value = fechaPrestamo;
+      if (devEl && devEl.value !== fechaDevolucion) devEl.value = fechaDevolucion;
+
+      document.querySelectorAll('[data-quick-days]').forEach(btn => {
+        const offset = parseInt(btn.dataset.quickDays, 10);
+        btn.classList.toggle('active', fechaDevolucion === addDaysStr(fechaPrestamo, offset));
+      });
+
+      const diasFechasLbl = document.getElementById('calc-dias-fechas-lbl');
+      if (diasFechasLbl) {
+        diasFechasLbl.textContent = `${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}`;
+      }
+
+      const diasFechasHint = document.getElementById('calc-dias-fechas-hint');
+      if (diasFechasHint) {
+        diasFechasHint.innerHTML = fechaDevolucion < fechaPrestamo
+          ? '<span style="color:var(--apple-red);font-weight:600;">Ojo: la fecha de devolución es anterior al préstamo</span>'
+          : `Del ${formatDateEs(fechaPrestamo)} al ${formatDateEs(fechaDevolucion)} (contando ambos días)`;
+      }
+
+      const quickWrap = document.getElementById('quick-day-choices-container');
+      if (quickWrap) {
+        quickWrap.innerHTML = renderQuickDayChoicesHtml();
+      }
+
+      if (!skipDiasInputSync) {
+        const diasInp = document.getElementById('loan-dias-input');
+        if (diasInp) diasInp.value = diasCobrados;
+      }
+
+      const noteEl = document.getElementById('dias-custom-note');
+      if (noteEl) {
+        if (diasCobrados !== diasFechas) {
+          noteEl.style.display = '';
+          noteEl.innerHTML = diasCobrados < diasFechas
+            ? `Se los lleva ${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}, pero solo cobrarás <strong>${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}</strong>.`
+            : `Cobrando <strong>${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}</strong> (las fechas marcan ${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}).`;
+        } else {
+          noteEl.style.display = 'none';
+        }
+      }
+
+      updateTotalsUI(false);
+    }
+
+    function updateTransportUI() {
+      const noBtn = document.getElementById('transp-no');
+      const siBtn = document.getElementById('transp-si');
+      const costWrap = document.getElementById('transp-cost-wrap');
+      const costInp = document.getElementById('loan-transp-cost');
+      if (noBtn) noBtn.classList.toggle('selected', tuvoTransporte === 'No');
+      if (siBtn) siBtn.classList.toggle('selected', tuvoTransporte === 'Sí');
+      if (costWrap) costWrap.style.display = tuvoTransporte === 'Sí' ? '' : 'none';
+      if (costInp && tuvoTransporte === 'No') costInp.value = 0;
+      updateTotalsUI(false);
+    }
+
+    function updatePayModeUI() {
+      document.querySelectorAll('[data-pay-mode]').forEach(btn => {
+        btn.classList.toggle('selected', btn.dataset.payMode === payMode);
+      });
+      const abonoWrap = document.getElementById('abono-fields-wrap');
+      const methodWrap = document.getElementById('pay-method-wrap');
+      if (abonoWrap) abonoWrap.style.display = payMode === 'Abonado' ? '' : 'none';
+      if (methodWrap) methodWrap.style.display = payMode === 'Pendiente' ? 'none' : '';
+      updateTotalsUI(true);
+    }
+
+    function updateDevueltoUI() {
+      const devNoBtn = document.getElementById('dev-no');
+      const devSiBtn = document.getElementById('dev-si');
+      if (devNoBtn) devNoBtn.classList.toggle('selected', devuelto === 'No');
+      if (devSiBtn) devSiBtn.classList.toggle('selected', devuelto === 'Sí');
     }
 
     function bindLoanModalEvents() {
@@ -1925,7 +2074,7 @@
           const id = btn.dataset.qtyMinus;
           itemSelection[id].qty = Math.max(0, (Number(itemSelection[id].qty) || 0) - 1);
           totalManual = null;
-          renderLoanModalContent();
+          updateItemRowUI(id, false);
         });
       });
       document.querySelectorAll('[data-qty-plus]').forEach(btn => {
@@ -1933,7 +2082,7 @@
           const id = btn.dataset.qtyPlus;
           itemSelection[id].qty = (Number(itemSelection[id].qty) || 0) + 1;
           totalManual = null;
-          renderLoanModalContent();
+          updateItemRowUI(id, false);
         });
       });
       document.querySelectorAll('[data-qty-input]').forEach(inp => {
@@ -1942,36 +2091,19 @@
           const v = Math.max(0, parseInt(e.target.value, 10) || 0);
           itemSelection[id].qty = v;
           totalManual = null;
-          const subEl = document.querySelector(`[data-line-sub="${id}"]`);
-          if (subEl) {
-            subEl.innerHTML = `${formatCOP(v * itemSelection[id].unitPrice)}<span style="display:block;font-size:12.5px;font-weight:500;color:var(--ink-tertiary);">por día</span>`;
-          }
-          const rowEl = document.querySelector(`[data-calc-row="${id}"]`);
-          if (rowEl) {
-            rowEl.classList.toggle('has-qty', v > 0);
-            const avail = Number(rowEl.dataset.avail) || 0;
-            const warnEl = document.querySelector(`[data-qty-warn="${id}"]`);
-            if (warnEl) {
-              if (v > avail) {
-                warnEl.style.display = '';
-                warnEl.textContent = `Ojo: pides ${v} pero solo hay ${avail} disponibles`;
-              } else {
-                warnEl.style.display = 'none';
-                warnEl.textContent = '';
-              }
-            }
-          }
-          updateTotalsUI(false);
+          updateItemRowUI(id, true);
         });
       });
-      document.querySelectorAll('[data-use-current-price]').forEach(btn => {
-        btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-price-meta]').forEach(metaEl => {
+        metaEl.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-use-current-price]');
+          if (!btn) return;
           const id = btn.dataset.useCurrentPrice;
-          const entry = catalogEntries.find(e => e.key === id);
+          const entry = catalogEntries.find(item => item.key === id);
           if (entry && itemSelection[id]) {
             itemSelection[id].unitPrice = entry.catalogPrice;
             totalManual = null;
-            renderLoanModalContent();
+            updateItemRowUI(id, false);
           }
         });
       });
@@ -1981,14 +2113,14 @@
         diasFechas = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
         diasCobrados = diasFechas;
         totalManual = null;
-        renderLoanModalContent();
+        updateDatesAndDaysUI(false);
       });
       document.getElementById('loan-fecha-dev').addEventListener('change', (e) => {
         fechaDevolucion = e.target.value || fechaPrestamo;
         diasFechas = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
         diasCobrados = diasFechas;
         totalManual = null;
-        renderLoanModalContent();
+        updateDatesAndDaysUI(false);
       });
       document.querySelectorAll('[data-quick-days]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -1999,26 +2131,29 @@
           diasFechas = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
           diasCobrados = diasFechas;
           totalManual = null;
-          renderLoanModalContent();
+          updateDatesAndDaysUI(false);
         });
       });
 
-      document.querySelectorAll('[data-pick-dias]').forEach(btn => {
-        btn.addEventListener('click', () => {
+      const quickChoicesContainer = document.getElementById('quick-day-choices-container');
+      if (quickChoicesContainer) {
+        quickChoicesContainer.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-pick-dias]');
+          if (!btn) return;
           diasCobrados = Math.max(1, parseInt(btn.dataset.pickDias, 10) || 1);
           totalManual = null;
-          renderLoanModalContent();
+          updateDatesAndDaysUI(false);
         });
-      });
+      }
       document.getElementById('btn-dias-minus').addEventListener('click', () => {
         diasCobrados = Math.max(1, (Number(diasCobrados) || 1) - 1);
         totalManual = null;
-        renderLoanModalContent();
+        updateDatesAndDaysUI(false);
       });
       document.getElementById('btn-dias-plus').addEventListener('click', () => {
         diasCobrados = Math.max(1, (Number(diasCobrados) || 1) + 1);
         totalManual = null;
-        renderLoanModalContent();
+        updateDatesAndDaysUI(false);
       });
       const diasInp = document.getElementById('loan-dias-input');
       if (diasInp) {
@@ -2026,21 +2161,7 @@
           const raw = String(e.target.value || '').trim();
           diasCobrados = raw === '' ? 1 : Math.max(1, parseInt(raw, 10) || 1);
           totalManual = null;
-          document.querySelectorAll('[data-pick-dias]').forEach(b => {
-            b.classList.toggle('active', parseInt(b.dataset.pickDias, 10) === diasCobrados);
-          });
-          const noteEl = document.getElementById('dias-custom-note');
-          if (noteEl) {
-            if (diasCobrados !== diasFechas) {
-              noteEl.style.display = '';
-              noteEl.innerHTML = diasCobrados < diasFechas
-                ? `Se los lleva ${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}, pero solo cobrarás <strong>${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}</strong>.`
-                : `Cobrando <strong>${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}</strong> (las fechas marcan ${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}).`;
-            } else {
-              noteEl.style.display = 'none';
-            }
-          }
-          updateTotalsUI(false);
+          updateDatesAndDaysUI(true);
         });
         diasInp.addEventListener('blur', () => {
           diasInp.value = diasCobrados;
@@ -2051,14 +2172,20 @@
         tuvoTransporte = 'No';
         costoTransporte = 0;
         totalManual = null;
-        renderLoanModalContent();
+        updateTransportUI();
       });
       document.getElementById('transp-si').addEventListener('click', () => {
         tuvoTransporte = 'Sí';
         totalManual = null;
-        renderLoanModalContent();
+        updateTransportUI();
         const inp = document.getElementById('loan-transp-cost');
-        if (inp) inp.focus();
+        if (inp) {
+          try {
+            inp.focus({ preventScroll: true });
+          } catch (_) {
+            inp.focus();
+          }
+        }
       });
       const transpInp = document.getElementById('loan-transp-cost');
       if (transpInp) {
@@ -2102,7 +2229,7 @@
       document.querySelectorAll('[data-pay-mode]').forEach(btn => {
         btn.addEventListener('click', () => {
           payMode = btn.dataset.payMode;
-          renderLoanModalContent();
+          updatePayModeUI();
         });
       });
       const abonoInp = document.getElementById('loan-abono-input');
@@ -2122,11 +2249,11 @@
       if (devNoBtn && devSiBtn) {
         devNoBtn.addEventListener('click', () => {
           devuelto = 'No';
-          renderLoanModalContent();
+          updateDevueltoUI();
         });
         devSiBtn.addEventListener('click', () => {
           devuelto = 'Sí';
-          renderLoanModalContent();
+          updateDevueltoUI();
         });
       }
 
