@@ -246,12 +246,23 @@
     };
   }
 
-  function computeDerivedMaps(db) {
+  function classifyLoanStatus(loan, todayStr = getLocalDateStr()) {
+    if (!loan || loan.devuelto === 'Sí') return 'devuelto';
+    const start = loan.fecha_prestamo || todayStr;
+    const end = loan.fecha_devolucion && loan.fecha_devolucion >= start ? loan.fecha_devolucion : start;
+    if (end < todayStr) return 'atrasado';
+    if (start > todayStr) return 'reservado';
+    return 'en_prestamo';
+  }
+
+  function computeDerivedMaps(db, todayStr = getLocalDateStr()) {
     const clientMap = new Map(db.clientes.map(c => [c.id_cliente, c]));
     const itemMap = new Map(db.inventario.map(i => [i.id_articulo, i]));
     const loanMap = new Map(db.prestamos.map(p => [p.id_prestamo, p]));
 
     const itemLoaned = new Map();
+    const itemOutNow = new Map();
+    const itemReservedFuture = new Map();
     const loanDailySubtotal = new Map();
     for (const d of db.detalle_prestamos) {
       const qty = Number(d.cantidad) || 0;
@@ -260,6 +271,12 @@
       const loan = loanMap.get(d.id_prestamo);
       if (loan && loan.devuelto !== 'Sí') {
         itemLoaned.set(d.id_articulo, (itemLoaned.get(d.id_articulo) || 0) + qty);
+        const start = loan.fecha_prestamo || todayStr;
+        if (start > todayStr) {
+          itemReservedFuture.set(d.id_articulo, (itemReservedFuture.get(d.id_articulo) || 0) + qty);
+        } else {
+          itemOutNow.set(d.id_articulo, (itemOutNow.get(d.id_articulo) || 0) + qty);
+        }
       }
     }
 
@@ -279,7 +296,234 @@
       loanPaid.set(pag.id_prestamo, (loanPaid.get(pag.id_prestamo) || 0) + (Number(pag.monto) || 0));
     }
 
-    return { clientMap, itemMap, loanMap, itemLoaned, loanDailySubtotal, loanSubtotal, loanTotal, loanPricing, loanPaid };
+    return {
+      clientMap,
+      itemMap,
+      loanMap,
+      itemLoaned,
+      itemOutNow,
+      itemReservedFuture,
+      loanDailySubtotal,
+      loanSubtotal,
+      loanTotal,
+      loanPricing,
+      loanPaid
+    };
+  }
+
+  function getRangeAvailability(db, startStr, endStr, options = {}) {
+    const todayStr = options.todayStr || getLocalDateStr();
+    const excludeLoanId = options.excludeLoanId || null;
+    const rangeStart = startStr || todayStr;
+    const rangeEnd = endStr && endStr >= rangeStart ? endStr : rangeStart;
+
+    const clientMap = new Map((db.clientes || []).map(c => [c.id_cliente, c]));
+    const itemMap = new Map((db.inventario || []).map(i => [i.id_articulo, i]));
+    const detailsByLoan = new Map();
+    for (const d of (db.detalle_prestamos || [])) {
+      if (!detailsByLoan.has(d.id_prestamo)) detailsByLoan.set(d.id_prestamo, []);
+      detailsByLoan.get(d.id_prestamo).push(d);
+    }
+
+    const overlappingLoans = [];
+    for (const p of (db.prestamos || [])) {
+      if (p.devuelto === 'Sí') continue;
+      if (excludeLoanId && p.id_prestamo === excludeLoanId) continue;
+      const loanStart = p.fecha_prestamo || todayStr;
+      const loanEnd = p.fecha_devolucion && p.fecha_devolucion >= loanStart ? p.fecha_devolucion : loanStart;
+      const status = classifyLoanStatus(p, todayStr);
+
+      let overlaps = false;
+      let effStart = loanStart;
+      let effEnd = loanEnd;
+      if (status === 'atrasado') {
+        if (rangeEnd >= todayStr) {
+          overlaps = true;
+          effStart = todayStr > rangeStart ? todayStr : rangeStart;
+          effEnd = rangeEnd;
+        } else {
+          overlaps = loanStart <= rangeEnd && loanEnd >= rangeStart;
+        }
+      } else {
+        overlaps = loanStart <= rangeEnd && loanEnd >= rangeStart;
+      }
+
+      if (!overlaps) continue;
+
+      const lines = (detailsByLoan.get(p.id_prestamo) || []).map(d => {
+        const item = itemMap.get(d.id_articulo);
+        return {
+          ...d,
+          cantidad: Number(d.cantidad) || 0,
+          categoria: item ? item.categoria : '',
+          nombre_articulo: item ? item.nombre_articulo : d.id_articulo
+        };
+      });
+
+      const isReturningOnStart = status !== 'atrasado' && loanEnd === rangeStart && loanEnd >= todayStr;
+      overlappingLoans.push({
+        loan: p,
+        client: clientMap.get(p.id_cliente) || null,
+        status,
+        loanStart,
+        loanEnd,
+        effStart,
+        effEnd,
+        isReturningOnStart,
+        lines
+      });
+    }
+
+    const critDatesSet = new Set([rangeStart, rangeEnd]);
+    for (const ol of overlappingLoans) {
+      if (ol.effStart >= rangeStart && ol.effStart <= rangeEnd) critDatesSet.add(ol.effStart);
+      if (ol.effEnd >= rangeStart && ol.effEnd <= rangeEnd) critDatesSet.add(ol.effEnd);
+    }
+    const critDates = Array.from(critDatesSet).sort();
+
+    const byItem = new Map();
+    const activeChairItems = (db.inventario || []).filter(i => i.categoria === 'Sillas' && i.activo !== 'No');
+    const chairItems = activeChairItems.length > 0
+      ? activeChairItems
+      : (db.inventario || []).filter(i => i.categoria === 'Sillas');
+
+    for (const item of (db.inventario || [])) {
+      const total = Number(item.cantidad_total) || 0;
+      let maxOccupied = 0;
+      let maxOccupiedIfReturned = 0;
+      let peakDate = rangeStart;
+      let peakOutNow = 0;
+      let peakReserved = 0;
+      let peakOverdue = 0;
+
+      for (const d of critDates) {
+        let occ = 0;
+        let occIfRet = 0;
+        let outNow = 0;
+        let reserved = 0;
+        let overdue = 0;
+
+        for (const ol of overlappingLoans) {
+          if (ol.effStart > d || ol.effEnd < d) continue;
+          const qty = ol.lines
+            .filter(l => l.id_articulo === item.id_articulo)
+            .reduce((s, l) => s + l.cantidad, 0);
+          if (qty <= 0) continue;
+          occ += qty;
+          if (!(ol.isReturningOnStart && d === rangeStart)) {
+            occIfRet += qty;
+          }
+          if (ol.status === 'atrasado') overdue += qty;
+          else if (ol.status === 'reservado') reserved += qty;
+          else outNow += qty;
+        }
+
+        if (occ > maxOccupied || (occ === maxOccupied && d === rangeStart)) {
+          maxOccupied = occ;
+          peakDate = d;
+          peakOutNow = outNow;
+          peakReserved = reserved;
+          peakOverdue = overdue;
+        }
+        if (occIfRet > maxOccupiedIfReturned) {
+          maxOccupiedIfReturned = occIfRet;
+        }
+      }
+
+      const returningOnStart = overlappingLoans
+        .filter(ol => ol.isReturningOnStart)
+        .reduce((s, ol) => s + ol.lines.filter(l => l.id_articulo === item.id_articulo).reduce((ls, l) => ls + l.cantidad, 0), 0);
+
+      const loansForItem = overlappingLoans.filter(ol =>
+        ol.lines.some(l => l.id_articulo === item.id_articulo && l.cantidad > 0)
+      );
+
+      byItem.set(item.id_articulo, {
+        item,
+        total,
+        occupied: maxOccupied,
+        available: Math.max(0, total - maxOccupied),
+        availableIfReturned: Math.max(0, total - maxOccupiedIfReturned),
+        returningOnStart,
+        peakDate,
+        outNow: peakOutNow,
+        reserved: peakReserved,
+        overdue: peakOverdue,
+        loans: loansForItem
+      });
+    }
+
+    const chairsTotal = chairItems.reduce((s, it) => s + (Number(it.cantidad_total) || 0), 0);
+    let chairsMaxOcc = 0;
+    let chairsMaxOccIfRet = 0;
+    let chairsPeakDate = rangeStart;
+    let chairsOutNow = 0;
+    let chairsReserved = 0;
+    let chairsOverdue = 0;
+
+    for (const d of critDates) {
+      let occ = 0;
+      let occIfRet = 0;
+      let outNow = 0;
+      let reserved = 0;
+      let overdue = 0;
+
+      for (const ol of overlappingLoans) {
+        if (ol.effStart > d || ol.effEnd < d) continue;
+        const qty = ol.lines
+          .filter(l => l.categoria === 'Sillas')
+          .reduce((s, l) => s + l.cantidad, 0);
+        if (qty <= 0) continue;
+        occ += qty;
+        if (!(ol.isReturningOnStart && d === rangeStart)) {
+          occIfRet += qty;
+        }
+        if (ol.status === 'atrasado') overdue += qty;
+        else if (ol.status === 'reservado') reserved += qty;
+        else outNow += qty;
+      }
+
+      if (occ > chairsMaxOcc || (occ === chairsMaxOcc && d === rangeStart)) {
+        chairsMaxOcc = occ;
+        chairsPeakDate = d;
+        chairsOutNow = outNow;
+        chairsReserved = reserved;
+        chairsOverdue = overdue;
+      }
+      if (occIfRet > chairsMaxOccIfRet) {
+        chairsMaxOccIfRet = occIfRet;
+      }
+    }
+
+    const chairsReturningOnStart = overlappingLoans
+      .filter(ol => ol.isReturningOnStart)
+      .reduce((s, ol) => s + ol.lines.filter(l => l.categoria === 'Sillas').reduce((ls, l) => ls + l.cantidad, 0), 0);
+
+    const chairLoans = overlappingLoans.filter(ol =>
+      ol.lines.some(l => l.categoria === 'Sillas' && l.cantidad > 0)
+    );
+
+    const sillasSummary = {
+      total: chairsTotal,
+      occupied: chairsMaxOcc,
+      available: Math.max(0, chairsTotal - chairsMaxOcc),
+      availableIfReturned: Math.max(0, chairsTotal - chairsMaxOccIfRet),
+      returningOnStart: chairsReturningOnStart,
+      peakDate: chairsPeakDate,
+      outNow: chairsOutNow,
+      reserved: chairsReserved,
+      overdue: chairsOverdue,
+      loans: chairLoans
+    };
+
+    return {
+      rangeStart,
+      rangeEnd,
+      todayStr,
+      byItem,
+      sillasSummary,
+      overlappingLoans
+    };
   }
 
   async function buildExcelWorkbook(ExcelJS, db) {
@@ -766,6 +1010,8 @@
     getLocalDateStr,
     countCalendarDaysInclusive,
     getLoanPricingBreakdown,
+    classifyLoanStatus,
+    getRangeAvailability,
     getInitialDatabase,
     buildExcelWorkbook,
     parseExcelBuffer,

@@ -687,6 +687,7 @@ a:focus-visible {
 .badge-warn { background: var(--apple-amber-soft); color: var(--apple-amber); }
 .badge-danger { background: var(--apple-red-soft); color: var(--apple-red); }
 .badge-info { background: var(--apple-blue-soft); color: var(--apple-blue); }
+.badge-reserved { background: rgba(88, 86, 214, 0.12); color: #4A48C4; }
 .badge-neutral { background: var(--apple-neutral-soft); color: var(--ink-secondary); }
 
 /* Clean Apple Grouped Rows inside Cards */
@@ -1296,9 +1297,152 @@ a:focus-visible {
   font-size: 15.5px;
 }
 
+/* Agenda & Availability View */
+.agenda-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.agenda-summary-tile {
+  background: var(--bg-well);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1.5px solid transparent;
+}
+
+.agenda-summary-tile.is-highlight {
+  background: #F4F9FF;
+  border-color: rgba(0, 113, 227, 0.25);
+}
+
+.agenda-summary-tile.is-zero {
+  background: var(--apple-red-soft);
+  border-color: rgba(200, 30, 43, 0.25);
+}
+
+.agenda-summary-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.agenda-summary-num {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.05;
+  color: var(--ink-primary);
+}
+
+.agenda-summary-num.ok { color: var(--apple-green); }
+.agenda-summary-num.low { color: var(--apple-amber); }
+.agenda-summary-num.zero { color: var(--apple-red); }
+
+.agenda-summary-sub {
+  font-size: 13.5px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.agenda-day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agenda-day-row {
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  padding: 14px 18px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  border: 1.5px solid transparent;
+  transition: box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.agenda-day-row:hover {
+  box-shadow: var(--shadow-card-hover);
+}
+
+.agenda-day-row.is-selected {
+  border-color: var(--apple-blue);
+  background: #F4F9FF;
+}
+
+.agenda-day-row.is-today {
+  border-left: 4px solid var(--apple-blue);
+}
+
+.agenda-day-date {
+  min-width: 175px;
+}
+
+.agenda-day-title {
+  font-weight: 700;
+  font-size: 17px;
+  color: var(--ink-primary);
+}
+
+.agenda-day-events {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.agenda-mini-avail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.agenda-avail-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 13.5px;
+  font-weight: 600;
+  background: var(--bg-well);
+  color: var(--ink-primary);
+}
+
+.agenda-avail-pill.low {
+  background: var(--apple-amber-soft);
+  color: var(--apple-amber);
+}
+
+.agenda-avail-pill.zero {
+  background: var(--apple-red-soft);
+  color: var(--apple-red);
+}
+
 /* Mobile Responsive iOS Tab Bar */
 .mobile-tabbar {
   display: none;
+}
+
+@media (max-width: 1060px) {
+  .brand-subtitle {
+    display: none;
+  }
+
+  .nav-tab {
+    padding: 8px 11px;
+    font-size: 15px;
+    gap: 6px;
+  }
 }
 
 @media (max-width: 820px) {
@@ -1312,7 +1456,7 @@ a:focus-visible {
 
   .mobile-tabbar {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     position: fixed;
     bottom: 0;
     left: 0;
@@ -1322,15 +1466,15 @@ a:focus-visible {
     backdrop-filter: saturate(180%) blur(20px);
     -webkit-backdrop-filter: saturate(180%) blur(20px);
     border-top: 1px solid var(--hairline);
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px)) 6px;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)) 4px;
   }
 
   .mobile-tabbar .nav-tab {
     flex-direction: column;
     gap: 3px;
-    padding: 6px 4px;
+    padding: 6px 2px;
     min-height: 54px;
-    font-size: 12.5px;
+    font-size: 11.5px;
     border-radius: 10px;
     position: relative;
   }
@@ -1344,11 +1488,11 @@ a:focus-visible {
   .mobile-tabbar .nav-badge {
     position: absolute;
     top: 3px;
-    right: 18%;
-    min-width: 19px;
-    height: 19px;
-    font-size: 11px;
-    padding: 0 5px;
+    right: 12%;
+    min-width: 18px;
+    height: 18px;
+    font-size: 10.5px;
+    padding: 0 4px;
   }
 
   .main-container {

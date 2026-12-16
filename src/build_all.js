@@ -21,6 +21,7 @@ async function main() {
   const navSvg = {
     inicio: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.5"/><path d="M9.5 21v-6h5v6"/></svg>',
     prestamos: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4.5h6"/><path d="M9 10h6"/><path d="M9 14h6"/><path d="M9 18h4"/></svg>',
+    agenda: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M8 2.5v4"/><path d="M16 2.5v4"/><path d="M3 9.5h18"/><path d="M8 14h3"/><path d="M13 14h3"/><path d="M8 17.5h3"/></svg>',
     clientes: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5c0-3 2.9-5 6.5-5s6.5 2 6.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.5c2.6.3 4.8 1.9 4.8 4.5"/></svg>',
     inventario: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v9h10V4"/><path d="M5 13h14"/><path d="M6 13v7"/><path d="M18 13v7"/><path d="M7 8.5h10"/></svg>'
   };
@@ -34,6 +35,10 @@ async function main() {
         ${navSvg.prestamos}
         <span>Préstamos</span>
         <span class="nav-badge" data-badge="prestamos" style="display:none;">0</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="agenda" id="${idPrefix}-agenda">
+        ${navSvg.agenda}
+        <span>Agenda</span>
       </button>
       <button type="button" class="nav-tab" data-tab="clientes" id="${idPrefix}-clientes">
         ${navSvg.clientes}

@@ -4,6 +4,8 @@
     getLocalDateStr,
     countCalendarDaysInclusive,
     getLoanPricingBreakdown,
+    classifyLoanStatus,
+    getRangeAvailability,
     getInitialDatabase,
     computeDerivedMaps
   } = window.MiAlquilerExcel;
@@ -98,6 +100,8 @@
     activeTab: 'inicio',
     loanFilter: 'todos',
     loanSearch: '',
+    agendaStart: getLocalDateStr(),
+    agendaEnd: getLocalDateStr(),
     clientFilter: 'todos',
     clientSearch: '',
     invSearch: '',
@@ -252,6 +256,29 @@
     const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
     const now = new Date();
     return `${days[now.getDay()]}, ${now.getDate()} de ${months[now.getMonth()]} de ${now.getFullYear()}`;
+  }
+
+  function formatDayShortEs(dateStr, todayStr = getLocalDateStr()) {
+    const parts = String(dateStr || '').split('-').map(Number);
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return dateStr;
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    const dayNames = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+    const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    const base = `${dayNames[dt.getDay()]} ${parts[2]} ${months[parts[1] - 1]}`;
+    if (dateStr === todayStr) return `Hoy · ${base}`;
+    if (dateStr === addDaysStr(todayStr, 1)) return `Mañana · ${base}`;
+    return base;
+  }
+
+  function getUpcomingWeekend(todayStr = getLocalDateStr()) {
+    const parts = String(todayStr || '').split('-').map(Number);
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    const dow = dt.getDay(); // 0 = Sun, 6 = Sat
+    if (dow === 0) return { start: todayStr, end: todayStr };
+    if (dow === 6) return { start: todayStr, end: addDaysStr(todayStr, 1) };
+    const daysToSat = 6 - dow;
+    const sat = addDaysStr(todayStr, daysToSat);
+    return { start: sat, end: addDaysStr(sat, 1) };
   }
 
   function nextId(prefix) {
@@ -451,35 +478,52 @@
     const container = document.getElementById('app-view');
     if (uiState.activeTab === 'inicio') renderInicio(container);
     else if (uiState.activeTab === 'prestamos') renderPrestamos(container);
+    else if (uiState.activeTab === 'agenda') renderAgenda(container);
     else if (uiState.activeTab === 'clientes') renderClientes(container);
     else if (uiState.activeTab === 'inventario') renderInventario(container);
   }
 
   // ---------- VIEW 1: INICIO ----------
   function renderInicio(container) {
-    const derived = computeDerivedMaps(db);
     const today = getLocalDateStr();
+    const derived = computeDerivedMaps(db, today);
     const loansInfo = db.prestamos.map(p => getLoanComputed(p, derived));
 
     const porCobrarLoans = loansInfo.filter(l => l.saldo > 0);
     const totalPorCobrar = porCobrarLoans.reduce((s, l) => s + l.saldo, 0);
-    const sinDevolverLoans = loansInfo.filter(l => l.loan.devuelto !== 'Sí');
-    const unidadesAfuera = db.inventario.reduce((s, i) => s + (derived.itemLoaned.get(i.id_articulo) || 0), 0);
+    const outNowLoans = loansInfo.filter(l => {
+      const st = classifyLoanStatus(l.loan, today);
+      return st === 'en_prestamo' || st === 'atrasado';
+    });
+    const reservedLoans = loansInfo.filter(l => classifyLoanStatus(l.loan, today) === 'reservado');
+    const unidadesAfuera = db.inventario.reduce((s, i) => s + (derived.itemOutNow.get(i.id_articulo) || 0), 0);
+    const unidadesReservadas = db.inventario.reduce((s, i) => s + (derived.itemReservedFuture.get(i.id_articulo) || 0), 0);
     const totalRecaudado = loansInfo.reduce((s, l) => s + l.pagado, 0);
 
     const pendingLoans = loansInfo
       .filter(l => l.loan.devuelto !== 'Sí' || l.saldo > 0)
       .sort((a, b) => {
-        const aOver = a.loan.devuelto !== 'Sí' && a.loan.fecha_devolucion && a.loan.fecha_devolucion < today ? 0 : 1;
-        const bOver = b.loan.devuelto !== 'Sí' && b.loan.fecha_devolucion && b.loan.fecha_devolucion < today ? 0 : 1;
-        if (aOver !== bOver) return aOver - bOver;
+        const rank = (info) => {
+          const st = classifyLoanStatus(info.loan, today);
+          if (st === 'atrasado') return 0;
+          if (st === 'en_prestamo') return 1;
+          if (st === 'reservado') return 2;
+          return 3;
+        };
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        if (ra === 2) {
+          return String(a.loan.fecha_prestamo || '9999').localeCompare(String(b.loan.fecha_prestamo || '9999'));
+        }
         return String(a.loan.fecha_devolucion || '9999').localeCompare(String(b.loan.fecha_devolucion || '9999'));
       });
 
     const availHtml = db.inventario.filter(i => i.activo !== 'No').map(item => {
       const total = Number(item.cantidad_total) || 0;
-      const loaned = derived.itemLoaned.get(item.id_articulo) || 0;
-      const avail = Math.max(0, total - loaned);
+      const outNow = derived.itemOutNow.get(item.id_articulo) || 0;
+      const reserved = derived.itemReservedFuture.get(item.id_articulo) || 0;
+      const avail = Math.max(0, total - outNow);
       const pctAvail = total > 0 ? Math.round((avail / total) * 100) : 0;
       const fillClass = avail === 0 ? 'empty' : (pctAvail <= 30 ? 'low' : '');
 
@@ -491,14 +535,19 @@
           </div>
           <div class="avail-tile-nums">
             <span class="avail-big tabular ${avail === 0 ? 'zero' : ''}">${avail}</span>
-            <span class="avail-sub">disponibles de ${total}</span>
+            <span class="avail-sub">disponibles hoy de ${total}</span>
           </div>
           <div class="progress-track" aria-hidden="true">
             <div class="progress-fill ${fillClass}" style="width:${pctAvail}%;"></div>
           </div>
-          ${loaned > 0 ? `
-            <button type="button" class="btn btn-sm btn-warn" style="width:100%;" data-action="view-item-loans" data-id="${escapeHtml(item.id_articulo)}">
-              ${icon('eye', 'icon-sm')} Prestadas: ${loaned} (ver quién)
+          ${reserved > 0 ? `
+            <span class="badge badge-reserved" style="margin-top:4px;justify-content:center;width:100%;">
+              ${icon('calendar', 'icon-sm')} Reservadas próx.: ${reserved}
+            </span>
+          ` : ''}
+          ${(outNow > 0 || reserved > 0) ? `
+            <button type="button" class="btn btn-sm ${outNow > 0 ? 'btn-warn' : 'btn-outline'}" style="width:100%;" data-action="view-item-loans" data-id="${escapeHtml(item.id_articulo)}">
+              ${icon('eye', 'icon-sm')} ${outNow > 0 ? `Prestadas: ${outNow} (ver quién)` : `Ver reservas (${reserved})`}
             </button>
           ` : ''}
         </div>
@@ -529,11 +578,11 @@
 
         <button type="button" class="kpi-card clickable" id="kpi-sin-devolver">
           <div class="kpi-top">
-            <p class="kpi-label">Sin Devolver</p>
+            <p class="kpi-label">En Préstamo Ahora</p>
             <span class="kpi-icon-chip blue">${icon('box')}</span>
           </div>
-          <p class="kpi-value tabular">${sinDevolverLoans.length} ${sinDevolverLoans.length === 1 ? 'préstamo' : 'préstamos'}</p>
-          <p class="kpi-meta">${unidadesAfuera} artículos prestados ahora</p>
+          <p class="kpi-value tabular">${outNowLoans.length} ${outNowLoans.length === 1 ? 'activo' : 'activos'}</p>
+          <p class="kpi-meta">${unidadesAfuera} prestados ahora${reservedLoans.length > 0 ? ` · ${reservedLoans.length} reserva${reservedLoans.length === 1 ? '' : 's'} (${unidadesReservadas} uds.)` : ''}</p>
         </button>
 
         <div class="kpi-card">
@@ -549,7 +598,10 @@
       <section class="section-block">
         <div class="section-bar">
           <h2 class="section-heading">Disponibles Hoy en Inventario</h2>
-          <button type="button" class="btn btn-sm btn-secondary" id="inicio-go-inv">Editar inventario o precios</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" id="inicio-go-agenda">${icon('calendar', 'icon-sm')} Ver agenda por fechas</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="inicio-go-inv">Editar inventario o precios</button>
+          </div>
         </div>
         <div class="avail-grid">${availHtml}</div>
       </section>
@@ -580,9 +632,10 @@
       switchTab('prestamos');
     });
     document.getElementById('kpi-sin-devolver').addEventListener('click', () => {
-      uiState.loanFilter = 'sin_devolver';
+      uiState.loanFilter = (outNowLoans.length === 0 && reservedLoans.length > 0) ? 'reservas' : 'sin_devolver';
       switchTab('prestamos');
     });
+    document.getElementById('inicio-go-agenda').addEventListener('click', () => switchTab('agenda'));
     document.getElementById('inicio-go-inv').addEventListener('click', () => switchTab('inventario'));
     const emptyBtn = document.getElementById('inicio-empty-loan');
     if (emptyBtn) emptyBtn.addEventListener('click', () => openLoanModal());
@@ -607,15 +660,20 @@
       saldo,
       estadoPago
     } = info;
-    const isReturned = loan.devuelto === 'Sí';
-    const isOverdue = !isReturned && loan.fecha_devolucion && loan.fecha_devolucion < today;
-    const isDueToday = !isReturned && loan.fecha_devolucion === today;
+
+    const loanStatus = classifyLoanStatus(loan, today);
+    const isReturned = loanStatus === 'devuelto';
+    const isOverdue = loanStatus === 'atrasado';
+    const isReserved = loanStatus === 'reservado';
+    const isDueToday = !isReturned && !isReserved && loan.fecha_devolucion === today;
 
     let returnBadge = '';
     if (isReturned) {
       returnBadge = `<span class="badge badge-ok">${icon('check', 'icon-sm')} Devuelto ${loan.fecha_devolucion_real ? '(' + formatDateEs(loan.fecha_devolucion_real) + ')' : ''}</span>`;
     } else if (isOverdue) {
       returnBadge = `<span class="badge badge-danger">${icon('alert', 'icon-sm')} Atrasado · Debía devolver: ${formatDateEs(loan.fecha_devolucion)}</span>`;
+    } else if (isReserved) {
+      returnBadge = `<span class="badge badge-reserved">${icon('calendar', 'icon-sm')} Reserva · Sale: ${formatDateEs(loan.fecha_prestamo)} · Devuelve: ${formatDateEs(loan.fecha_devolucion)}</span>`;
     } else if (isDueToday) {
       returnBadge = `<span class="badge badge-warn">${icon('clock', 'icon-sm')} Devuelve hoy (${formatDateEs(loan.fecha_devolucion)})</span>`;
     } else {
@@ -651,7 +709,7 @@
             </div>
             <p class="entity-meta">
               ${phone ? `<span class="meta-item">${icon('phone', 'icon-sm')} <strong>${escapeHtml(phone)}</strong></span>` : ''}
-              <span class="meta-item">${icon('calendar', 'icon-sm')} Prestado el ${formatDateEs(loan.fecha_prestamo)}</span>
+              <span class="meta-item">${icon('calendar', 'icon-sm')} ${isReserved ? 'Reservado para el' : 'Prestado el'} ${formatDateEs(loan.fecha_prestamo)}</span>
             </p>
           </div>
           <div class="badges-row">
@@ -726,13 +784,14 @@
 
   // ---------- VIEW 2: PRESTAMOS ----------
   function renderPrestamos(container) {
-    const derived = computeDerivedMaps(db);
     const today = getLocalDateStr();
+    const derived = computeDerivedMaps(db, today);
     const allLoans = db.prestamos.map(p => getLoanComputed(p, derived));
 
     const counts = {
       todos: allLoans.length,
       sin_devolver: allLoans.filter(l => l.loan.devuelto !== 'Sí').length,
+      reservas: allLoans.filter(l => classifyLoanStatus(l.loan, today) === 'reservado').length,
       por_cobrar: allLoans.filter(l => l.saldo > 0).length,
       completados: allLoans.filter(l => l.loan.devuelto === 'Sí' && l.saldo === 0).length
     };
@@ -740,6 +799,7 @@
     const q = uiState.loanSearch.trim().toLowerCase();
     const filtered = allLoans.filter(info => {
       if (uiState.loanFilter === 'sin_devolver' && info.loan.devuelto === 'Sí') return false;
+      if (uiState.loanFilter === 'reservas' && classifyLoanStatus(info.loan, today) !== 'reservado') return false;
       if (uiState.loanFilter === 'por_cobrar' && info.saldo <= 0) return false;
       if (uiState.loanFilter === 'completados' && (info.loan.devuelto !== 'Sí' || info.saldo > 0)) return false;
 
@@ -780,6 +840,7 @@
         <div class="filter-pills">
           <button type="button" class="filter-pill ${uiState.loanFilter === 'todos' ? 'active' : ''}" data-loan-filter="todos">Todos (${counts.todos})</button>
           <button type="button" class="filter-pill ${uiState.loanFilter === 'sin_devolver' ? 'active' : ''}" data-loan-filter="sin_devolver">Sin devolver (${counts.sin_devolver})</button>
+          <button type="button" class="filter-pill ${uiState.loanFilter === 'reservas' ? 'active' : ''}" data-loan-filter="reservas">Reservas (${counts.reservas})</button>
           <button type="button" class="filter-pill ${uiState.loanFilter === 'por_cobrar' ? 'active' : ''}" data-loan-filter="por_cobrar">Por cobrar (${counts.por_cobrar})</button>
           <button type="button" class="filter-pill ${uiState.loanFilter === 'completados' ? 'active' : ''}" data-loan-filter="completados">Completados (${counts.completados})</button>
         </div>
@@ -823,7 +884,417 @@
     bindCardActions(container);
   }
 
-  // ---------- VIEW 3: CLIENTES ----------
+  // ---------- VIEW 3: AGENDA Y DISPONIBILIDAD ----------
+  function renderAgenda(container) {
+    const today = getLocalDateStr();
+    const tomorrow = addDaysStr(today, 1);
+    const weekend = getUpcomingWeekend(today);
+    const next7End = addDaysStr(today, 6);
+
+    let rangeStart = uiState.agendaStart || today;
+    let rangeEnd = uiState.agendaEnd || rangeStart;
+    if (rangeEnd < rangeStart) rangeEnd = rangeStart;
+    uiState.agendaStart = rangeStart;
+    uiState.agendaEnd = rangeEnd;
+
+    const derived = computeDerivedMaps(db, today);
+    const activeChairItems = db.inventario.filter(i => i.categoria === 'Sillas' && i.activo !== 'No');
+    const activeOtherItems = db.inventario.filter(i => i.activo !== 'No' && i.categoria !== 'Sillas');
+
+    function buildAgendaRangeResultsHtml(rStart, rEnd) {
+      const availData = getRangeAvailability(db, rStart, rEnd, { todayStr: today });
+
+      const formatOccupBreakdown = (entry) => {
+        if (!entry || entry.occupied === 0) return 'Todas libres en estas fechas';
+        const parts = [];
+        if (entry.overdue > 0) parts.push(`${entry.overdue} atrasadas`);
+        if (entry.outNow > 0) parts.push(`${entry.outNow} en préstamo`);
+        if (entry.reserved > 0) parts.push(`${entry.reserved} reservadas`);
+        const peakNote = rStart !== rEnd && entry.peakDate ? ` (pico ${formatDateEs(entry.peakDate)})` : '';
+        return parts.join(' · ') + peakNote;
+      };
+
+      const chairBreakdownText = activeChairItems.map(it => {
+        const st = availData.byItem.get(it.id_articulo);
+        const av = st ? st.available : (Number(it.cantidad_total) || 0);
+        const tot = st ? st.total : (Number(it.cantidad_total) || 0);
+        return `${it.nombre_articulo}: ${av}/${tot}`;
+      }).join(' · ');
+
+      const ss = availData.sillasSummary;
+      const ssNumClass = ss.available === 0 ? 'zero' : (ss.total > 0 && ss.available / ss.total <= 0.3 ? 'low' : 'ok');
+
+      const otherTilesHtml = activeOtherItems.map(item => {
+        const st = availData.byItem.get(item.id_articulo) || {
+          total: Number(item.cantidad_total) || 0,
+          occupied: 0,
+          available: Number(item.cantidad_total) || 0,
+          availableIfReturned: Number(item.cantidad_total) || 0,
+          returningOnStart: 0,
+          outNow: 0,
+          reserved: 0,
+          overdue: 0
+        };
+        const numClass = st.available === 0 ? 'zero' : (st.total > 0 && st.available / st.total <= 0.3 ? 'low' : 'ok');
+        return `
+          <div class="agenda-summary-tile ${st.available === 0 ? 'is-zero' : ''}">
+            <div class="agenda-summary-title">${escapeHtml(item.nombre_articulo)}</div>
+            <div class="agenda-summary-num tabular ${numClass}">${st.available} <span style="font-size:15px;font-weight:500;color:var(--ink-secondary);">de ${st.total}</span></div>
+            <div class="agenda-summary-sub">${escapeHtml(formatOccupBreakdown(st))}</div>
+            ${st.returningOnStart > 0 ? `
+              <div style="font-size:13px;font-weight:600;color:var(--apple-amber);margin-top:2px;">
+                Devuelven ${formatDateEs(rStart)}: +${st.returningOnStart} (hasta ${st.availableIfReturned})
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      const hasSameDayReturns = availData.overlappingLoans.some(ol => ol.isReturningOnStart);
+
+      const overlapHtml = availData.overlappingLoans.length === 0
+        ? `<div class="inline-info" style="margin-top:14px;">${icon('checkCircle', 'icon-sm')} No hay préstamos ni reservas cruzadas en esas fechas. Tienes el 100% del inventario libre.</div>`
+        : `
+          <div style="margin-top:16px;">
+            <p class="field-label" style="margin-bottom:8px;">Préstamos y reservas que se cruzan ${rStart === rEnd ? `con el ${formatDateEs(rStart)}` : `del ${formatDateEs(rStart)} al ${formatDateEs(rEnd)}`} (${availData.overlappingLoans.length})</p>
+            <div class="cards-stack">
+              ${availData.overlappingLoans.map(ol => {
+                const info = getLoanComputed(ol.loan, derived);
+                const itemsText = info.displayLines.map(l => `${l.cantidad} ${l.nombre_articulo}`).join(', ');
+                const badgeHtml = ol.status === 'atrasado'
+                  ? `<span class="badge badge-danger">${icon('alert', 'icon-sm')} Atrasado · Debía devolver: ${formatDateEs(ol.loanEnd)}</span>`
+                  : ol.status === 'reservado'
+                    ? `<span class="badge badge-reserved">${icon('calendar', 'icon-sm')} Reserva · ${formatDateEs(ol.loanStart)} al ${formatDateEs(ol.loanEnd)}</span>`
+                    : `<span class="badge badge-info">${icon('box', 'icon-sm')} En préstamo · Devuelve: ${formatDateEs(ol.loanEnd)}</span>`;
+                return `
+                  <div class="grouped-well" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                    <div style="min-width:230px;flex:1;">
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <strong style="font-size:17px;">${escapeHtml(ol.client?.nombre_completo || 'Cliente')}</strong>
+                        ${badgeHtml}
+                        ${ol.isReturningOnStart ? `<span class="badge badge-warn">${icon('clock', 'icon-sm')} Devuelve este mismo día</span>` : ''}
+                      </div>
+                      <div class="entity-meta" style="margin-top:4px;">${escapeHtml(itemsText || 'Sin artículos')}</div>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-sm btn-success-soft" data-action="return-loan" data-id="${escapeHtml(ol.loan.id_prestamo)}">${icon('checkCircle', 'icon-sm')} Ya Devolvió</button>
+                      <button type="button" class="btn btn-sm btn-outline" data-action="edit-loan" data-id="${escapeHtml(ol.loan.id_prestamo)}">${icon('edit', 'icon-sm')} Editar</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+
+      return `
+        <p style="margin:0 0 12px 0;font-size:15px;color:var(--ink-secondary);">
+          Consultando: <strong>${escapeHtml(formatDayShortEs(rStart, today))}</strong>
+          ${rEnd !== rStart ? ` hasta <strong>${escapeHtml(formatDayShortEs(rEnd, today))}</strong>` : ''}
+        </p>
+
+        <div class="agenda-summary-grid">
+          <div class="agenda-summary-tile ${ss.available === 0 ? 'is-zero' : 'is-highlight'}">
+            <div class="agenda-summary-title">Sillas (todas)</div>
+            <div class="agenda-summary-num tabular ${ssNumClass}">${ss.available} <span style="font-size:15px;font-weight:500;color:var(--ink-secondary);">de ${ss.total}</span></div>
+            <div class="agenda-summary-sub">${escapeHtml(formatOccupBreakdown(ss))}</div>
+            ${chairBreakdownText ? `<div style="font-size:12.5px;color:var(--ink-tertiary);">${escapeHtml(chairBreakdownText)}</div>` : ''}
+            ${ss.returningOnStart > 0 ? `
+              <div style="font-size:13px;font-weight:600;color:var(--apple-amber);margin-top:2px;">
+                Devuelven ${formatDateEs(rStart)}: +${ss.returningOnStart} (hasta ${ss.availableIfReturned})
+              </div>
+            ` : ''}
+          </div>
+          ${otherTilesHtml}
+        </div>
+
+        ${hasSameDayReturns ? `
+          <div class="inline-warning" style="margin-top:14px;">
+            ${icon('clock', 'icon-sm')} Atención: hay artículos programados para devolución el mismo <strong>${formatDateEs(rStart)}</strong>. El sistema los cuenta ocupados ese día por seguridad; confirma la hora de entrega si los vas a volver a prestar el mismo día.
+          </div>
+        ` : ''}
+
+        ${overlapHtml}
+
+        <div style="display:flex;justify-content:flex-end;margin-top:14px;">
+          <button type="button" class="btn btn-lg btn-primary" id="agenda-prefill-loan-btn">
+            ${icon('plus')} Prestar / Reservar para estas fechas (${formatDateEs(rStart)})
+          </button>
+        </div>
+      `;
+    }
+
+    const rangeDaysCount = countCalendarDaysInclusive(rangeStart, rangeEnd);
+    const isPresetToday = rangeStart === today && rangeEnd === today;
+    const isPresetTomorrow = rangeStart === tomorrow && rangeEnd === tomorrow;
+    const isPresetWeekend = rangeStart === weekend.start && rangeEnd === weekend.end;
+    const isPreset7Days = rangeStart === today && rangeEnd === next7End;
+
+    const allLoansInfo = db.prestamos.map(p => getLoanComputed(p, derived));
+    const overdueLoans = allLoansInfo
+      .filter(l => classifyLoanStatus(l.loan, today) === 'atrasado')
+      .sort((a, b) => String(a.loan.fecha_devolucion || '9999').localeCompare(String(b.loan.fecha_devolucion || '9999')));
+    const outNowLoans = allLoansInfo
+      .filter(l => classifyLoanStatus(l.loan, today) === 'en_prestamo')
+      .sort((a, b) => String(a.loan.fecha_devolucion || '9999').localeCompare(String(b.loan.fecha_devolucion || '9999')));
+    const reservedLoans = allLoansInfo
+      .filter(l => classifyLoanStatus(l.loan, today) === 'reservado')
+      .sort((a, b) => String(a.loan.fecha_prestamo || '9999').localeCompare(String(b.loan.fecha_prestamo || '9999')) ||
+        String(a.loan.fecha_devolucion || '9999').localeCompare(String(b.loan.fecha_devolucion || '9999')));
+
+    const scheduleRowsHtml = Array.from({ length: 14 }, (_, offset) => {
+      const d = addDaysStr(today, offset);
+      const dayAvail = getRangeAvailability(db, d, d, { todayStr: today });
+      const dSs = dayAvail.sillasSummary;
+      const ssPillClass = dSs.available === 0 ? 'zero' : (dSs.total > 0 && dSs.available / dSs.total <= 0.3 ? 'low' : '');
+
+      const dayOutEvents = allLoansInfo
+        .filter(info => info.loan.devuelto !== 'Sí' && (info.loan.fecha_prestamo || '') === d)
+        .map(info => {
+          const st = classifyLoanStatus(info.loan, today);
+          const summary = info.displayLines.map(l => `${l.cantidad} ${l.nombre_articulo}`).join(', ');
+          return `<span class="badge ${st === 'reservado' ? 'badge-reserved' : 'badge-info'}">↑ Sale: ${escapeHtml(info.client?.nombre_completo || 'Cliente')} (${escapeHtml(summary)})</span>`;
+        });
+
+      const dayReturnEvents = allLoansInfo
+        .filter(info => info.loan.devuelto !== 'Sí' && (info.loan.fecha_devolucion || info.loan.fecha_prestamo || '') === d)
+        .map(info => {
+          const st = classifyLoanStatus(info.loan, today);
+          const summary = info.displayLines.map(l => `${l.cantidad} ${l.nombre_articulo}`).join(', ');
+          return `<span class="badge ${st === 'atrasado' ? 'badge-danger' : 'badge-warn'}">↓ Devuelve: ${escapeHtml(info.client?.nombre_completo || 'Cliente')} (${escapeHtml(summary)})</span>`;
+        });
+
+      const overdueBanner = d === today && overdueLoans.length > 0
+        ? [`<span class="badge badge-danger">${icon('alert', 'icon-sm')} ${overdueLoans.length} ${overdueLoans.length === 1 ? 'préstamo atrasado sin devolver' : 'préstamos atrasados sin devolver'}</span>`]
+        : [];
+
+      const eventBadges = [...overdueBanner, ...dayOutEvents, ...dayReturnEvents];
+
+      const otherPills = activeOtherItems.map(it => {
+        const st = dayAvail.byItem.get(it.id_articulo);
+        const av = st ? st.available : (Number(it.cantidad_total) || 0);
+        const tot = st ? st.total : (Number(it.cantidad_total) || 0);
+        const pillCls = av === 0 ? 'zero' : (tot > 0 && av / tot <= 0.3 ? 'low' : '');
+        return `<span class="agenda-avail-pill ${pillCls} tabular">${escapeHtml(it.nombre_articulo)}: ${av}/${tot}</span>`;
+      }).join('');
+
+      const isSelected = d >= rangeStart && d <= rangeEnd;
+      const isTodayRow = d === today;
+
+      return `
+        <div class="agenda-day-row ${isSelected ? 'is-selected' : ''} ${isTodayRow ? 'is-today' : ''}" data-agenda-row-date="${escapeHtml(d)}">
+          <div class="agenda-day-date">
+            <div class="agenda-day-title">${escapeHtml(formatDayShortEs(d, today))}</div>
+            <div style="font-size:13px;color:var(--ink-secondary);">${formatDateEs(d)}</div>
+          </div>
+          <div class="agenda-day-events">
+            ${eventBadges.length > 0
+              ? eventBadges.join('')
+              : `<span style="color:var(--ink-tertiary);font-size:14px;">Sin entregas ni devoluciones programadas</span>`}
+          </div>
+          <div class="agenda-mini-avail">
+            <span class="agenda-avail-pill ${ssPillClass} tabular">Sillas: ${dSs.available}/${dSs.total}</span>
+            ${otherPills}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-outline" data-agenda-day="${escapeHtml(d)}">Ver día</button>
+            <button type="button" class="btn btn-sm btn-primary" data-agenda-lend="${escapeHtml(d)}">${icon('plus', 'icon-sm')} Prestar</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Agenda y Disponibilidad</h1>
+          <p class="page-subtitle">Consulta qué tienes disponible por fechas, qué sale, qué regresa y tus reservas futuras</p>
+        </div>
+        <button type="button" class="btn btn-lg btn-primary" id="agenda-new-loan-top">${icon('plus')} Prestar / Reservar</button>
+      </div>
+
+      <section class="section-block">
+        <div class="entity-card">
+          <div class="entity-top">
+            <div>
+              <h2 class="section-heading" style="margin:0;">1. Consultar disponibilidad por fecha o rango</h2>
+              <p class="entity-meta" style="margin-top:4px;">Elige cuándo se llevan los artículos y cuándo los devuelven para saber exactamente cuánto puedes prestar</p>
+            </div>
+            <span class="badge badge-info" id="agenda-days-badge" style="font-size:14.5px;">${rangeDaysCount} ${rangeDaysCount === 1 ? 'día calendario' : 'días calendario'}</span>
+          </div>
+
+          <div class="filter-pills">
+            <button type="button" class="filter-pill ${isPresetToday ? 'active' : ''}" id="agenda-preset-today">Hoy</button>
+            <button type="button" class="filter-pill ${isPresetTomorrow ? 'active' : ''}" id="agenda-preset-tomorrow">Mañana</button>
+            <button type="button" class="filter-pill ${isPresetWeekend ? 'active' : ''}" id="agenda-preset-weekend">Este fin de semana</button>
+            <button type="button" class="filter-pill ${isPreset7Days ? 'active' : ''}" id="agenda-preset-7days">Próximos 7 días</button>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field-block">
+              <label class="field-label" for="agenda-start-input">Desde (fecha de entrega)</label>
+              <input type="date" id="agenda-start-input" class="input" value="${escapeHtml(rangeStart)}">
+            </div>
+            <div class="field-block">
+              <label class="field-label" for="agenda-end-input">Hasta (fecha de devolución)</label>
+              <input type="date" id="agenda-end-input" class="input" value="${escapeHtml(rangeEnd)}" min="${escapeHtml(rangeStart)}">
+            </div>
+          </div>
+
+          <div id="agenda-dynamic-results">
+            ${buildAgendaRangeResultsHtml(rangeStart, rangeEnd)}
+          </div>
+        </div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-bar">
+          <div>
+            <h2 class="section-heading">2. Movimiento de los próximos 14 días</h2>
+            <p class="page-subtitle" style="margin:2px 0 0 0;font-size:15px;">Entregas (↑), devoluciones (↓) y disponibilidad mínima estimada por día</p>
+          </div>
+        </div>
+        <div class="agenda-day-list">
+          ${scheduleRowsHtml}
+        </div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-bar">
+          <div>
+            <h2 class="section-heading">3. Relación de préstamos activos y reservas futuras</h2>
+            <p class="page-subtitle" style="margin:2px 0 0 0;font-size:15px;">Todo lo que aún no ha sido devuelto, ordenado por urgencia de regreso o salida</p>
+          </div>
+        </div>
+        ${(overdueLoans.length === 0 && outNowLoans.length === 0 && reservedLoans.length === 0) ? `
+          <div class="empty-state">
+            <div class="empty-icon-wrap">${icon('checkCircle', 'icon-lg')}</div>
+            <h3 class="empty-title">No tienes préstamos activos ni reservas futuras</h3>
+            <p class="empty-text">Todo tu inventario está disponible. Usa los controles de arriba para consultar una fecha o registrar un préstamo o reserva.</p>
+          </div>
+        ` : `
+          ${overdueLoans.length > 0 ? `
+            <div style="margin-bottom:22px;">
+              <h3 class="field-label" style="margin-bottom:10px;color:var(--apple-red);">Atrasados por devolver (${overdueLoans.length})</h3>
+              <div class="cards-stack">${overdueLoans.map(info => renderLoanCardHtml(info, today)).join('')}</div>
+            </div>
+          ` : ''}
+          ${outNowLoans.length > 0 ? `
+            <div style="margin-bottom:22px;">
+              <h3 class="field-label" style="margin-bottom:10px;">En préstamo ahora — ordenados por devolución más cercana (${outNowLoans.length})</h3>
+              <div class="cards-stack">${outNowLoans.map(info => renderLoanCardHtml(info, today)).join('')}</div>
+            </div>
+          ` : ''}
+          ${reservedLoans.length > 0 ? `
+            <div>
+              <h3 class="field-label" style="margin-bottom:10px;">Reservas futuras (${reservedLoans.length})</h3>
+              <div class="cards-stack">${reservedLoans.map(info => renderLoanCardHtml(info, today)).join('')}</div>
+            </div>
+          ` : ''}
+        `}
+      </section>
+    `;
+
+    const bindDynamicResults = () => {
+      const resultsEl = document.getElementById('agenda-dynamic-results');
+      if (!resultsEl) return;
+      const prefillBtn = document.getElementById('agenda-prefill-loan-btn');
+      if (prefillBtn) {
+        prefillBtn.addEventListener('click', () => {
+          openLoanModal(null, null, { fechaPrestamo: uiState.agendaStart, fechaDevolucion: uiState.agendaEnd });
+        });
+      }
+      bindCardActions(resultsEl);
+    };
+
+    const applyRange = (s, e, { syncInputs = true } = {}) => {
+      const nextStart = s || today;
+      const nextEnd = e && e >= nextStart ? e : nextStart;
+      uiState.agendaStart = nextStart;
+      uiState.agendaEnd = nextEnd;
+
+      const sInp = document.getElementById('agenda-start-input');
+      const eInp = document.getElementById('agenda-end-input');
+      if (sInp && syncInputs) sInp.value = nextStart;
+      if (eInp) {
+        eInp.min = nextStart;
+        if (syncInputs || eInp.value < nextStart) eInp.value = nextEnd;
+      }
+
+      const daysCount = countCalendarDaysInclusive(nextStart, nextEnd);
+      const badgeEl = document.getElementById('agenda-days-badge');
+      if (badgeEl) {
+        badgeEl.textContent = `${daysCount} ${daysCount === 1 ? 'día calendario' : 'días calendario'}`;
+      }
+
+      const presetTodayEl = document.getElementById('agenda-preset-today');
+      const presetTomorrowEl = document.getElementById('agenda-preset-tomorrow');
+      const presetWeekendEl = document.getElementById('agenda-preset-weekend');
+      const preset7El = document.getElementById('agenda-preset-7days');
+      if (presetTodayEl) presetTodayEl.classList.toggle('active', nextStart === today && nextEnd === today);
+      if (presetTomorrowEl) presetTomorrowEl.classList.toggle('active', nextStart === tomorrow && nextEnd === tomorrow);
+      if (presetWeekendEl) presetWeekendEl.classList.toggle('active', nextStart === weekend.start && nextEnd === weekend.end);
+      if (preset7El) preset7El.classList.toggle('active', nextStart === today && nextEnd === next7End);
+
+      const resultsEl = document.getElementById('agenda-dynamic-results');
+      if (resultsEl) {
+        resultsEl.innerHTML = buildAgendaRangeResultsHtml(nextStart, nextEnd);
+        bindDynamicResults();
+      }
+
+      container.querySelectorAll('[data-agenda-row-date]').forEach(row => {
+        const d = row.dataset.agendaRowDate;
+        row.classList.toggle('is-selected', d >= nextStart && d <= nextEnd);
+      });
+    };
+
+    document.getElementById('agenda-new-loan-top').addEventListener('click', () => {
+      openLoanModal(null, null, { fechaPrestamo: uiState.agendaStart, fechaDevolucion: uiState.agendaEnd });
+    });
+
+    document.getElementById('agenda-preset-today').addEventListener('click', () => applyRange(today, today));
+    document.getElementById('agenda-preset-tomorrow').addEventListener('click', () => applyRange(tomorrow, tomorrow));
+    document.getElementById('agenda-preset-weekend').addEventListener('click', () => applyRange(weekend.start, weekend.end));
+    document.getElementById('agenda-preset-7days').addEventListener('click', () => applyRange(today, next7End));
+
+    const startInput = document.getElementById('agenda-start-input');
+    const endInput = document.getElementById('agenda-end-input');
+    startInput.addEventListener('change', (e) => {
+      const nextStart = e.target.value || today;
+      const nextEnd = uiState.agendaEnd >= nextStart ? uiState.agendaEnd : nextStart;
+      applyRange(nextStart, nextEnd, { syncInputs: false });
+    });
+    endInput.addEventListener('change', (e) => {
+      const nextEnd = e.target.value || uiState.agendaStart;
+      applyRange(uiState.agendaStart, nextEnd < uiState.agendaStart ? uiState.agendaStart : nextEnd, { syncInputs: false });
+    });
+
+    container.querySelectorAll('[data-agenda-day]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = btn.dataset.agendaDay;
+        applyRange(d, d, { syncInputs: true });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+
+    container.querySelectorAll('[data-agenda-lend]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = btn.dataset.agendaLend;
+        openLoanModal(null, null, { fechaPrestamo: d, fechaDevolucion: d });
+      });
+    });
+
+    bindCardActions(container);
+    const resultsEl = document.getElementById('agenda-dynamic-results');
+    const prefillBtn = document.getElementById('agenda-prefill-loan-btn');
+    if (resultsEl && prefillBtn) {
+      prefillBtn.addEventListener('click', () => {
+        openLoanModal(null, null, { fechaPrestamo: uiState.agendaStart, fechaDevolucion: uiState.agendaEnd });
+      });
+    }
+  }
+
+  // ---------- VIEW 4: CLIENTES ----------
   function renderClientes(container) {
     const derived = computeDerivedMaps(db);
     const loansInfo = db.prestamos.map(p => getLoanComputed(p, derived));
@@ -978,15 +1449,17 @@
 
   // ---------- VIEW 4: INVENTARIO ----------
   function renderInventario(container) {
-    const derived = computeDerivedMaps(db);
+    const today = getLocalDateStr();
+    const derived = computeDerivedMaps(db, today);
     const totalOwned = db.inventario.reduce((s, i) => s + (Number(i.cantidad_total) || 0), 0);
-    const totalLoaned = db.inventario.reduce((s, i) => s + (derived.itemLoaned.get(i.id_articulo) || 0), 0);
-    const totalAvail = Math.max(0, totalOwned - totalLoaned);
+    const totalOutNow = db.inventario.reduce((s, i) => s + (derived.itemOutNow.get(i.id_articulo) || 0), 0);
+    const totalReserved = db.inventario.reduce((s, i) => s + (derived.itemReservedFuture.get(i.id_articulo) || 0), 0);
+    const totalAvailToday = Math.max(0, totalOwned - totalOutNow);
 
     const q = uiState.invSearch.trim().toLowerCase();
     const filtered = db.inventario.filter(item => {
-      const loaned = derived.itemLoaned.get(item.id_articulo) || 0;
-      const avail = Math.max(0, (Number(item.cantidad_total) || 0) - loaned);
+      const outNow = derived.itemOutNow.get(item.id_articulo) || 0;
+      const avail = Math.max(0, (Number(item.cantidad_total) || 0) - outNow);
       if (uiState.invOnlyAvail && avail <= 0) return false;
       if (q) {
         const hay = `${item.nombre_articulo} ${item.categoria} ${item.notas}`.toLowerCase();
@@ -1001,9 +1474,12 @@
       <div class="page-header">
         <div>
           <h1 class="page-title">Inventario y Precios</h1>
-          <p class="page-subtitle">Controla cuántas unidades tienes, cuántas están prestadas y su tarifa</p>
+          <p class="page-subtitle">Controla cuántas unidades tienes, cuántas están prestadas hoy, futuras reservas y su tarifa</p>
         </div>
-        <button type="button" class="btn btn-lg btn-primary" id="btn-new-item-top">${icon('plus')} Agregar Artículo</button>
+        <div class="header-cta-row">
+          <button type="button" class="btn btn-lg btn-secondary" id="inv-go-agenda">${icon('calendar')} Ver agenda por fechas</button>
+          <button type="button" class="btn btn-lg btn-primary" id="btn-new-item-top">${icon('plus')} Agregar Artículo</button>
+        </div>
       </div>
 
       <section class="kpi-grid" style="margin-bottom:22px;">
@@ -1017,19 +1493,19 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-top">
-            <p class="kpi-label">Prestadas Ahora</p>
+            <p class="kpi-label">Prestadas Hoy</p>
             <span class="kpi-icon-chip amber">${icon('box')}</span>
           </div>
-          <p class="kpi-value tabular ${totalLoaned > 0 ? 'money-due' : ''}">${totalLoaned}</p>
-          <p class="kpi-meta">En poder de clientes</p>
+          <p class="kpi-value tabular ${totalOutNow > 0 ? 'money-due' : ''}">${totalOutNow}</p>
+          <p class="kpi-meta">${totalReserved > 0 ? `${totalReserved} reservadas para después` : 'En poder de clientes'}</p>
         </div>
         <div class="kpi-card">
           <div class="kpi-top">
             <p class="kpi-label">Disponibles Hoy</p>
             <span class="kpi-icon-chip green">${icon('checkCircle')}</span>
           </div>
-          <p class="kpi-value tabular money-ok">${totalAvail}</p>
-          <p class="kpi-meta">Listas para alquilar</p>
+          <p class="kpi-value tabular money-ok">${totalAvailToday}</p>
+          <p class="kpi-meta">Listas para alquilar hoy</p>
         </div>
       </section>
 
@@ -1048,10 +1524,12 @@
       <div class="cards-grid-2" style="margin-bottom:28px;">
         ${filtered.map(item => {
           const total = Number(item.cantidad_total) || 0;
-          const loaned = derived.itemLoaned.get(item.id_articulo) || 0;
-          const avail = Math.max(0, total - loaned);
+          const outNow = derived.itemOutNow.get(item.id_articulo) || 0;
+          const reserved = derived.itemReservedFuture.get(item.id_articulo) || 0;
+          const avail = Math.max(0, total - outNow);
           const pctAvail = total > 0 ? Math.round((avail / total) * 100) : 0;
           const fillClass = avail === 0 ? 'empty' : (pctAvail <= 30 ? 'low' : '');
+          const totalMoves = outNow + reserved;
 
           return `
             <article class="entity-card">
@@ -1070,8 +1548,8 @@
                   <div class="inv-stat-num tabular">${total}</div>
                   <div class="inv-stat-lbl">Total</div>
                 </div>
-                <div class="inv-stat-box ${loaned > 0 ? 'loaned' : ''}">
-                  <div class="inv-stat-num tabular" style="color:${loaned > 0 ? 'var(--apple-amber)' : 'var(--ink-primary)'};">${loaned}</div>
+                <div class="inv-stat-box ${outNow > 0 ? 'loaned' : ''}">
+                  <div class="inv-stat-num tabular" style="color:${outNow > 0 ? 'var(--apple-amber)' : 'var(--ink-primary)'};">${outNow}</div>
                   <div class="inv-stat-lbl">Prestadas</div>
                 </div>
                 <div class="inv-stat-box ${avail > 0 ? 'avail' : 'empty'}">
@@ -1084,11 +1562,17 @@
                 <div class="progress-fill ${fillClass}" style="width:${pctAvail}%;"></div>
               </div>
 
+              ${reserved > 0 ? `
+                <div>
+                  <span class="badge badge-reserved">${icon('calendar', 'icon-sm')} Reservadas para después: ${reserved}</span>
+                </div>
+              ` : ''}
+
               ${item.notas ? `<p style="margin:0;font-size:15px;color:var(--ink-secondary);">${escapeHtml(item.notas)}</p>` : ''}
 
               <div class="card-actions">
                 <button type="button" class="btn btn-primary" data-action="edit-item" data-id="${escapeHtml(item.id_articulo)}">${icon('edit', 'icon-sm')} Cambiar Cantidad o Precio</button>
-                <button type="button" class="btn ${loaned > 0 ? 'btn-warn' : 'btn-outline'}" data-action="view-item-loans" data-id="${escapeHtml(item.id_articulo)}">${icon('eye', 'icon-sm')} Ver Préstamos (${loaned})</button>
+                <button type="button" class="btn ${outNow > 0 ? 'btn-warn' : (reserved > 0 ? 'btn-secondary' : 'btn-outline')}" data-action="view-item-loans" data-id="${escapeHtml(item.id_articulo)}">${icon('eye', 'icon-sm')} Ver Préstamos (${totalMoves})</button>
               </div>
             </article>
           `;
@@ -1131,6 +1615,7 @@
       </section>
     `;
 
+    document.getElementById('inv-go-agenda').addEventListener('click', () => switchTab('agenda'));
     document.getElementById('btn-new-item-top').addEventListener('click', () => openItemModal());
     const searchInput = document.getElementById('inv-search-input');
     searchInput.addEventListener('input', (e) => {
@@ -1395,7 +1880,7 @@
   }
 
   // ---------- MODAL: PRESTAMO ----------
-  function openLoanModal(loanId = null, preselectedClientId = null) {
+  function openLoanModal(loanId = null, preselectedClientId = null, initialDates = null) {
     const existingLoan = loanId ? db.prestamos.find(p => p.id_prestamo === loanId) : null;
     const derived = computeDerivedMaps(db);
     const existingComputed = existingLoan ? getLoanComputed(existingLoan, derived) : null;
@@ -1455,18 +1940,100 @@
       }
     }
 
-    function getEntryAvail(entry) {
-      const targetItems = entry.isGroup
-        ? entry.items.filter(it => it.activo !== 'No')
-        : entry.items;
-      return targetItems.reduce((sum, it) => {
-        const loanedByOthers = getItemLoanedQty(it.id_articulo, excludeLoanId);
-        return sum + Math.max(0, (Number(it.cantidad_total) || 0) - loanedByOthers);
-      }, 0);
+    let fechaPrestamo = existingLoan
+      ? existingLoan.fecha_prestamo
+      : ((initialDates && initialDates.fechaPrestamo) || today);
+    let fechaDevolucion = existingLoan
+      ? existingLoan.fecha_devolucion
+      : ((initialDates && initialDates.fechaDevolucion) || addDaysStr(fechaPrestamo, 1));
+    if (!existingLoan && fechaDevolucion < fechaPrestamo) {
+      fechaDevolucion = fechaPrestamo;
     }
 
-    let fechaPrestamo = existingLoan ? existingLoan.fecha_prestamo : today;
-    let fechaDevolucion = existingLoan ? existingLoan.fecha_devolucion : addDaysStr(today, 1);
+    function getCurrentRangeAvail() {
+      const endStr = fechaDevolucion >= fechaPrestamo ? fechaDevolucion : fechaPrestamo;
+      return getRangeAvailability(db, fechaPrestamo, endStr, { todayStr: today, excludeLoanId });
+    }
+
+    function getEntryAvail(entry, rangeAvail = null) {
+      const ra = rangeAvail || getCurrentRangeAvail();
+      if (entry.isGroup) {
+        return ra.sillasSummary ? ra.sillasSummary.available : 0;
+      }
+      const st = ra.byItem.get(entry.key);
+      return st ? st.available : (Number(entry.items[0]?.cantidad_total) || 0);
+    }
+
+    function renderLoanAvailBannerHtml(ra) {
+      if (fechaDevolucion < fechaPrestamo) {
+        return `<div class="inline-warning">${icon('alert', 'icon-sm')} La fecha de devolución es anterior a la entrega. Ajusta las fechas para revisar disponibilidad real.</div>`;
+      }
+
+      const conflicts = [];
+      const sameDayNotes = [];
+      for (const entry of catalogEntries) {
+        const sel = itemSelection[entry.key];
+        const qty = Number(sel && sel.qty) || 0;
+        const st = entry.isGroup ? ra.sillasSummary : ra.byItem.get(entry.key);
+        const avail = st ? st.available : (Number(entry.items[0]?.cantidad_total) || 0);
+        const retOnStart = st ? st.returningOnStart : 0;
+        const availIfRet = st ? st.availableIfReturned : avail;
+
+        if (qty > 0 && qty > avail) {
+          if (retOnStart > 0 && qty <= availIfRet) {
+            sameDayNotes.push(`${entry.label}: pides ${qty}; hay ${avail} fijas y regresan ${retOnStart} el ${formatDateEs(fechaPrestamo)} (hasta ${availIfRet} si las entregan antes).`);
+          } else {
+            conflicts.push(`${entry.label}: pides ${qty}, pero solo quedan ${avail} disponibles en estas fechas${retOnStart > 0 ? ` (regresan ${retOnStart} ese día, máx. ${availIfRet})` : ''}.`);
+          }
+        } else if (retOnStart > 0) {
+          sameDayNotes.push(`${entry.label}: ${avail} fijas + ${retOnStart} que devuelven el mismo ${formatDateEs(fechaPrestamo)} (hasta ${availIfRet}).`);
+        }
+      }
+
+      const reserveTag = fechaPrestamo > today
+        ? `<div style="margin-bottom:6px;"><span class="badge badge-reserved">${icon('calendar', 'icon-sm')} Reserva futura para el ${formatDateEs(fechaPrestamo)} (sigue libre hoy mientras no se crucen las fechas)</span></div>`
+        : '';
+
+      const overlapDetails = ra.overlappingLoans.length > 0
+        ? `<div style="margin-top:6px;font-size:13.5px;opacity:0.9;">
+            <strong>Movimientos en paralelo (${ra.overlappingLoans.length}):</strong>
+            ${ra.overlappingLoans.slice(0, 3).map(ol => {
+              const tag = ol.status === 'atrasado' ? 'Atrasado' : (ol.status === 'reservado' ? 'Reserva' : 'En préstamo');
+              const retTag = ol.isReturningOnStart ? ' · devuelve este día' : ` · dev. ${formatDateEs(ol.loanEnd)}`;
+              return `${escapeHtml(ol.client?.nombre_completo || 'Cliente')} (${tag}${retTag})`;
+            }).join(' · ')}${ra.overlappingLoans.length > 3 ? ` · y ${ra.overlappingLoans.length - 3} más` : ''}
+          </div>`
+        : '';
+
+      if (conflicts.length > 0 || sameDayNotes.length > 0) {
+        return `
+          ${reserveTag}
+          <div class="inline-warning" style="font-size:14.5px;line-height:1.45;">
+            ${conflicts.map(c => `<div>${icon('alert', 'icon-sm')} <strong>${escapeHtml(c)}</strong></div>`).join('')}
+            ${sameDayNotes.map(n => `<div>${icon('clock', 'icon-sm')} ${escapeHtml(n)}</div>`).join('')}
+            ${overlapDetails}
+          </div>
+        `;
+      }
+
+      if (ra.overlappingLoans.length > 0) {
+        return `
+          ${reserveTag}
+          <div class="inline-info" style="font-size:14.5px;line-height:1.45;">
+            <div>${icon('checkCircle', 'icon-sm')} Hay disponibilidad en estas fechas del <strong>${formatDateEs(fechaPrestamo)}</strong> al <strong>${formatDateEs(fechaDevolucion)}</strong> (otros alquileres ya descontados arriba).</div>
+            ${overlapDetails}
+          </div>
+        `;
+      }
+
+      return `
+        ${reserveTag}
+        <div class="inline-info" style="font-size:14.5px;">
+          ${icon('checkCircle', 'icon-sm')} Todo el inventario está 100% libre del <strong>${formatDateEs(fechaPrestamo)}</strong> al <strong>${formatDateEs(fechaDevolucion)}</strong>.
+        </div>
+      `;
+    }
+
     let diasFechas = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
     let diasCobrados = existingLoan
       ? getLoanPricingBreakdown(existingLoan, 0).diasCobrados
@@ -1528,10 +2095,11 @@
     function renderLoanModalContent() {
       const clientsSorted = [...db.clientes].sort((a, b) => a.nombre_completo.localeCompare(b.nombre_completo, 'es'));
       const selectedClient = db.clientes.find(c => c.id_cliente === selectedClientId);
+      const modalRangeAvail = getCurrentRangeAvail();
 
       const itemsHtml = catalogEntries.map(entry => {
         const sel = itemSelection[entry.key];
-        const avail = getEntryAvail(entry);
+        const avail = getEntryAvail(entry, modalRangeAvail);
         const lineDailySub = sel.qty * sel.unitPrice;
         const exceeds = sel.qty > avail;
 
@@ -1545,7 +2113,7 @@
                 ${sel.unitPrice !== entry.catalogPrice ? `<button type="button" class="btn btn-sm btn-outline" style="min-height:30px;padding:2px 8px;margin-left:6px;" data-use-current-price="${escapeHtml(entry.key)}">Usar tarifa actual (${formatCOP(entry.catalogPrice)})</button>` : ''}
               </div>
               <div data-qty-warn="${escapeHtml(entry.key)}" style="color:var(--apple-red);font-size:14px;font-weight:600;margin-top:4px;${exceeds ? '' : 'display:none;'}">
-                ${exceeds ? `Ojo: pides ${sel.qty} pero solo hay ${avail} disponibles` : ''}
+                ${exceeds ? `Ojo: pides ${sel.qty} pero solo hay ${avail} disponibles en estas fechas` : ''}
               </div>
             </div>
 
@@ -1693,6 +2261,8 @@
                   : `Cobrando <strong>${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}</strong> (las fechas marcan ${diasFechas} ${diasFechas === 1 ? 'día' : 'días'}).`}
               </div>
             </div>
+
+            <div id="loan-avail-banner">${renderLoanAvailBannerHtml(modalRangeAvail)}</div>
 
             <div class="field-group">
               <span class="field-label">¿Se cobra transporte o domicilio?</span>
@@ -1856,13 +2426,48 @@
       }
     }
 
+    function refreshModalAvailabilityUI() {
+      const ra = getCurrentRangeAvail();
+      for (const entry of catalogEntries) {
+        const id = entry.key;
+        const sel = itemSelection[id];
+        if (!sel) continue;
+        const v = Math.max(0, Number(sel.qty) || 0);
+        const avail = getEntryAvail(entry, ra);
+        const rowEl = document.querySelector(`[data-calc-row="${id}"]`);
+        if (rowEl) {
+          rowEl.dataset.avail = String(avail);
+          const warnEl = document.querySelector(`[data-qty-warn="${id}"]`);
+          if (warnEl) {
+            if (v > avail) {
+              warnEl.style.display = '';
+              warnEl.textContent = `Ojo: pides ${v} pero solo hay ${avail} disponibles en estas fechas`;
+            } else {
+              warnEl.style.display = 'none';
+              warnEl.textContent = '';
+            }
+          }
+        }
+        const priceMeta = document.querySelector(`[data-price-meta="${id}"]`);
+        if (priceMeta) {
+          priceMeta.innerHTML = `
+            ${formatCOP(sel.unitPrice)} c/u · día ·
+            <span style="color:${avail > 0 ? 'var(--apple-green)' : 'var(--apple-red)'};font-weight:600;">Disponibles: ${avail}</span>
+            ${sel.unitPrice !== entry.catalogPrice ? `<button type="button" class="btn btn-sm btn-outline" style="min-height:30px;padding:2px 8px;margin-left:6px;" data-use-current-price="${escapeHtml(entry.key)}">Usar tarifa actual (${formatCOP(entry.catalogPrice)})</button>` : ''}
+          `;
+        }
+      }
+      const bannerEl = document.getElementById('loan-avail-banner');
+      if (bannerEl) {
+        bannerEl.innerHTML = renderLoanAvailBannerHtml(ra);
+      }
+    }
+
     function updateItemRowUI(id, skipQtyInputSync = false) {
       const sel = itemSelection[id];
       const entry = catalogEntries.find(e => e.key === id);
       if (!sel || !entry) return;
       const v = Math.max(0, Number(sel.qty) || 0);
-      const rowEl = document.querySelector(`[data-calc-row="${id}"]`);
-      const avail = rowEl ? (Number(rowEl.dataset.avail) || 0) : getEntryAvail(entry);
 
       if (!skipQtyInputSync) {
         const qtyInp = document.querySelector(`[data-qty-input="${id}"]`);
@@ -1874,29 +2479,12 @@
         subEl.innerHTML = `${formatCOP(v * sel.unitPrice)}<span style="display:block;font-size:12.5px;font-weight:500;color:var(--ink-tertiary);">por día</span>`;
       }
 
+      const rowEl = document.querySelector(`[data-calc-row="${id}"]`);
       if (rowEl) {
         rowEl.classList.toggle('has-qty', v > 0);
-        const warnEl = document.querySelector(`[data-qty-warn="${id}"]`);
-        if (warnEl) {
-          if (v > avail) {
-            warnEl.style.display = '';
-            warnEl.textContent = `Ojo: pides ${v} pero solo hay ${avail} disponibles`;
-          } else {
-            warnEl.style.display = 'none';
-            warnEl.textContent = '';
-          }
-        }
       }
 
-      const priceMeta = document.querySelector(`[data-price-meta="${id}"]`);
-      if (priceMeta) {
-        priceMeta.innerHTML = `
-          ${formatCOP(sel.unitPrice)} c/u · día ·
-          <span style="color:${avail > 0 ? 'var(--apple-green)' : 'var(--apple-red)'};font-weight:600;">Disponibles: ${avail}</span>
-          ${sel.unitPrice !== entry.catalogPrice ? `<button type="button" class="btn btn-sm btn-outline" style="min-height:30px;padding:2px 8px;margin-left:6px;" data-use-current-price="${escapeHtml(entry.key)}">Usar tarifa actual (${formatCOP(entry.catalogPrice)})</button>` : ''}
-        `;
-      }
-
+      refreshModalAvailabilityUI();
       updateTotalsUI(false);
     }
 
@@ -1945,6 +2533,7 @@
         }
       }
 
+      refreshModalAvailabilityUI();
       updateTotalsUI(false);
     }
 
@@ -2262,6 +2851,7 @@
     }
 
     function expandSelectedDetailLines() {
+      const ra = getCurrentRangeAvail();
       const lines = [];
       for (const entry of catalogEntries) {
         const sel = itemSelection[entry.key];
@@ -2280,7 +2870,10 @@
           const groupAllocations = [];
           for (const it of entry.items) {
             if (remaining <= 0) break;
-            const avail = Math.max(0, (Number(it.cantidad_total) || 0) - getItemLoanedQty(it.id_articulo, excludeLoanId));
+            const st = ra.byItem.get(it.id_articulo);
+            const avail = st
+              ? st.available
+              : Math.max(0, (Number(it.cantidad_total) || 0) - getItemLoanedQty(it.id_articulo, excludeLoanId));
             const take = Math.min(remaining, avail);
             if (take > 0) {
               groupAllocations.push({
@@ -2314,13 +2907,17 @@
         return showToast('Primero selecciona o guarda un cliente.', 'warn');
       }
 
+      fechaPrestamo = document.getElementById('loan-fecha-inicio').value || getLocalDateStr();
+      fechaDevolucion = document.getElementById('loan-fecha-dev').value || fechaPrestamo;
+      if (fechaDevolucion < fechaPrestamo) {
+        return showToast('La fecha de devolución no puede ser anterior al préstamo.', 'warn');
+      }
+
       const selectedLines = expandSelectedDetailLines();
       if (selectedLines.length === 0) {
         return showToast('Elige al menos 1 silla, mesa, mantel o dispensador.', 'warn');
       }
 
-      fechaPrestamo = document.getElementById('loan-fecha-inicio').value || getLocalDateStr();
-      fechaDevolucion = document.getElementById('loan-fecha-dev').value || fechaPrestamo;
       const diasFechasFinal = countCalendarDaysInclusive(fechaPrestamo, fechaDevolucion);
       const diasCobradosFinal = Math.max(1, Math.round(Number(diasCobrados) || 1));
       const obs = document.getElementById('loan-obs').value.trim();
@@ -2890,16 +3487,67 @@
   function openItemLoansModal(itemId) {
     const item = db.inventario.find(i => i.id_articulo === itemId);
     if (!item) return;
-    const derived = computeDerivedMaps(db);
-    const activeLines = db.detalle_prestamos.filter(d => {
+    const today = getLocalDateStr();
+    const derived = computeDerivedMaps(db, today);
+    const matchingLines = db.detalle_prestamos.filter(d => {
       if (d.id_articulo !== itemId) return false;
       const loan = derived.loanMap.get(d.id_prestamo);
       return loan && loan.devuelto !== 'Sí';
     });
 
-    const totalLoaned = activeLines.reduce((s, d) => s + (Number(d.cantidad) || 0), 0);
+    const activeOutLines = [];
+    const futureReservedLines = [];
+    for (const d of matchingLines) {
+      const loan = derived.loanMap.get(d.id_prestamo);
+      const st = classifyLoanStatus(loan, today);
+      if (st === 'reservado') futureReservedLines.push(d);
+      else activeOutLines.push(d);
+    }
+
+    activeOutLines.sort((a, b) => {
+      const la = derived.loanMap.get(a.id_prestamo);
+      const lb = derived.loanMap.get(b.id_prestamo);
+      return String(la.fecha_devolucion || '9999').localeCompare(String(lb.fecha_devolucion || '9999'));
+    });
+    futureReservedLines.sort((a, b) => {
+      const la = derived.loanMap.get(a.id_prestamo);
+      const lb = derived.loanMap.get(b.id_prestamo);
+      return String(la.fecha_prestamo || '9999').localeCompare(String(lb.fecha_prestamo || '9999'));
+    });
+
+    const totalOutNow = activeOutLines.reduce((s, d) => s + (Number(d.cantidad) || 0), 0);
+    const totalReserved = futureReservedLines.reduce((s, d) => s + (Number(d.cantidad) || 0), 0);
     const totalOwned = Number(item.cantidad_total) || 0;
-    const avail = Math.max(0, totalOwned - totalLoaned);
+    const availToday = Math.max(0, totalOwned - totalOutNow);
+
+    const renderLineCard = (d, isReserved) => {
+      const loan = derived.loanMap.get(d.id_prestamo);
+      const cli = derived.clientMap.get(loan.id_cliente);
+      const st = classifyLoanStatus(loan, today);
+      const isOverdue = st === 'atrasado';
+      const dateSummary = isReserved
+        ? `Reserva · Sale: <strong>${formatDateEs(loan.fecha_prestamo)}</strong> · Devuelve: <strong>${formatDateEs(loan.fecha_devolucion)}</strong>`
+        : `${isOverdue ? 'Atrasado · Debía devolver:' : 'Devuelve:'} <strong>${formatDateEs(loan.fecha_devolucion)}</strong>`;
+      const badgeClass = isReserved ? 'badge-reserved' : (isOverdue ? 'badge-danger' : 'badge-warn');
+      return `
+        <div class="entity-card ${isOverdue ? 'overdue' : ''}" style="padding:16px;">
+          <div class="entity-top">
+            <div>
+              <strong style="font-size:19px;">${escapeHtml(cli?.nombre_completo || 'Cliente')}</strong>
+              <div class="entity-meta">${escapeHtml(cli?.telefono || '')} · ${dateSummary}</div>
+            </div>
+            <span class="badge ${badgeClass}" style="font-size:15.5px;">${d.cantidad} unidades</span>
+          </div>
+          <div class="grouped-well">
+            <div class="address-line">${icon('pin', 'icon-sm')} <span>${escapeHtml(formatAddressFull(cli))}</span></div>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            ${!isReserved ? `<button type="button" class="btn btn-sm btn-success-soft" data-quick-return="${escapeHtml(loan.id_prestamo)}">${icon('checkCircle', 'icon-sm')} Marcar como Devuelto</button>` : ''}
+            <button type="button" class="btn btn-sm btn-outline" data-quick-edit="${escapeHtml(loan.id_prestamo)}">${icon('edit', 'icon-sm')} Ver / Editar ${isReserved ? 'Reserva' : 'Préstamo'}</button>
+          </div>
+        </div>
+      `;
+    };
 
     const bodyHtml = `
       <div class="inv-stats-row">
@@ -2907,47 +3555,45 @@
           <div class="inv-stat-num tabular">${totalOwned}</div>
           <div class="inv-stat-lbl">Total</div>
         </div>
-        <div class="inv-stat-box loaned">
-          <div class="inv-stat-num tabular" style="color:var(--apple-amber);">${totalLoaned}</div>
-          <div class="inv-stat-lbl">Prestadas</div>
+        <div class="inv-stat-box ${totalOutNow > 0 ? 'loaned' : ''}">
+          <div class="inv-stat-num tabular" style="color:${totalOutNow > 0 ? 'var(--apple-amber)' : 'var(--ink-primary)'};">${totalOutNow}</div>
+          <div class="inv-stat-lbl">Prestadas ahora</div>
         </div>
-        <div class="inv-stat-box avail">
-          <div class="inv-stat-num tabular" style="color:var(--apple-green);">${avail}</div>
-          <div class="inv-stat-lbl">Disponibles</div>
+        <div class="inv-stat-box ${availToday > 0 ? 'avail' : 'empty'}">
+          <div class="inv-stat-num tabular" style="color:${availToday > 0 ? 'var(--apple-green)' : 'var(--apple-red)'};">${availToday}</div>
+          <div class="inv-stat-lbl">Disponibles hoy</div>
         </div>
       </div>
 
-      ${activeLines.length === 0 ? `
-        <div class="inline-info">En este momento todas las unidades de <strong>${escapeHtml(item.nombre_articulo)}</strong> están disponibles contigo.</div>
-      ` : `
-        <div class="cards-stack">
-          ${activeLines.map(d => {
-            const loan = derived.loanMap.get(d.id_prestamo);
-            const cli = derived.clientMap.get(loan.id_cliente);
-            return `
-              <div class="entity-card" style="padding:16px;">
-                <div class="entity-top">
-                  <div>
-                    <strong style="font-size:19px;">${escapeHtml(cli?.nombre_completo || 'Cliente')}</strong>
-                    <div class="entity-meta">${escapeHtml(cli?.telefono || '')} · Devuelve: <strong>${formatDateEs(loan.fecha_devolucion)}</strong></div>
-                  </div>
-                  <span class="badge badge-warn" style="font-size:15.5px;">${d.cantidad} unidades</span>
-                </div>
-                <div class="grouped-well">
-                  <div class="address-line">${icon('pin', 'icon-sm')} <span>${escapeHtml(formatAddressFull(cli))}</span></div>
-                </div>
-                <div style="display:flex;gap:10px;flex-wrap:wrap;">
-                  <button type="button" class="btn btn-sm btn-success-soft" data-quick-return="${escapeHtml(loan.id_prestamo)}">${icon('checkCircle', 'icon-sm')} Marcar como Devuelto</button>
-                  <button type="button" class="btn btn-sm btn-outline" data-quick-edit="${escapeHtml(loan.id_prestamo)}">${icon('edit', 'icon-sm')} Ver / Editar Préstamo</button>
-                </div>
-              </div>
-            `;
-          }).join('')}
+      ${totalReserved > 0 ? `
+        <div class="inline-info" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span>${icon('calendar', 'icon-sm')} <strong>${totalReserved}</strong> unidades reservadas para próximas fechas (siguen disponibles hoy si no se cruzan las fechas).</span>
         </div>
+      ` : ''}
+
+      ${matchingLines.length === 0 ? `
+        <div class="inline-info">En este momento todas las unidades de <strong>${escapeHtml(item.nombre_articulo)}</strong> están disponibles contigo y sin reservas futuras.</div>
+      ` : `
+        ${activeOutLines.length > 0 ? `
+          <div style="margin-bottom:${futureReservedLines.length > 0 ? '18px' : '0'};">
+            <p class="field-label" style="margin-bottom:10px;">En préstamo ahora (${activeOutLines.length})</p>
+            <div class="cards-stack">
+              ${activeOutLines.map(d => renderLineCard(d, false)).join('')}
+            </div>
+          </div>
+        ` : ''}
+        ${futureReservedLines.length > 0 ? `
+          <div>
+            <p class="field-label" style="margin-bottom:10px;">Reservas para después (${futureReservedLines.length})</p>
+            <div class="cards-stack">
+              ${futureReservedLines.map(d => renderLineCard(d, true)).join('')}
+            </div>
+          </div>
+        ` : ''}
       `}
     `;
 
-    openModal(`Préstamos de: ${item.nombre_articulo}`, bodyHtml, `
+    openModal(`Movimientos de: ${item.nombre_articulo}`, bodyHtml, `
       <button type="button" class="btn btn-outline" id="item-loans-close">Cerrar</button>
     `);
     document.getElementById('item-loans-close').addEventListener('click', closeModal);
